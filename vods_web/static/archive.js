@@ -3002,6 +3002,161 @@
     }
   }
 
+  let liveUptimeTimer = null;
+
+  function formatCompactCount(n) {
+    const num = Number(n) || 0;
+    if (num >= 1000000) return `${(num / 1000000).toFixed(1).replace(/\.0$/, '')}M`;
+    if (num >= 1000) return `${(num / 1000).toFixed(1).replace(/\.0$/, '')}K`;
+    return num.toLocaleString();
+  }
+
+  function formatUptimeClock(startedIso) {
+    const ms = Date.parse(startedIso || '');
+    if (!Number.isFinite(ms)) return '';
+    const totalSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+    const d = Math.floor(totalSec / 86400);
+    const h = Math.floor((totalSec % 86400) / 3600);
+    const m = Math.floor((totalSec % 3600) / 60);
+    const s = totalSec % 60;
+    const pad = (v) => String(v).padStart(2, '0');
+    if (d > 0) return `${d}d ${pad(h)}:${pad(m)}:${pad(s)}`;
+    return `${pad(h)}:${pad(m)}:${pad(s)}`;
+  }
+
+  function stopLiveUptimeTimer() {
+    if (liveUptimeTimer) {
+      clearInterval(liveUptimeTimer);
+      liveUptimeTimer = null;
+    }
+  }
+
+  function renderLiveStreamCard(liveData, channelLogin, isFallback) {
+    const card = document.getElementById('live-stream-card');
+    const vodInfo = document.getElementById('vod-player-info');
+    if (!card) return;
+
+    if (vodInfo) vodInfo.hidden = true;
+    card.hidden = false;
+    card.classList.toggle('is-fallback', isFallback);
+
+    const displayName = liveData.channel || channelLogin;
+    const liveTitle = liveData.title || `${displayName} on Twitch`;
+    const twitchUrl = liveData.url || `https://www.twitch.tv/${encodeURIComponent(channelLogin)}`;
+    const cleanGame = (liveData.game || '').trim();
+    const boxArt = (liveData.game_box_art || '').trim();
+    const avatar = (liveData.avatar || '').trim() || '/static/favicon.png';
+    const isPartner = Boolean(liveData.is_partner);
+    const followers = Number(liveData.followers) || 0;
+    const viewers = Number(liveData.viewers) || 0;
+    const startedAt = (liveData.started_at || '').trim();
+    const tags = Array.isArray(liveData.tags) ? liveData.tags.filter(Boolean).slice(0, 6) : [];
+    const primaryCh = (el.body && el.body.dataset && el.body.dataset.channel) || 'TenzinNiznet';
+
+    const partnerSvg = isPartner
+      ? '<svg class="live-partner-tick" viewBox="0 0 24 24" aria-label="Verified Partner"><path fill="currentColor" d="M12 2l2.39 1.73 2.94-.31 1.19 2.71 2.71 1.19-.31 2.94L22 12l-1.73 2.39.31 2.94-2.71 1.19-1.19 2.71-2.94-.31L12 22l-2.39-1.73-2.94.31-1.19-2.71-2.71-1.19.31-2.94L2 12l1.73-2.39-.31-2.94 2.71-1.19 1.19-2.71 2.94.31L12 2zm-1.2 13.4l5.15-5.15-1.41-1.41-3.74 3.74-1.74-1.74-1.41 1.41 3.15 3.15z"/></svg>'
+      : '';
+
+    const gameSlug = cleanGame
+      ? `https://www.twitch.tv/directory/category/${encodeURIComponent(cleanGame.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''))}`
+      : twitchUrl;
+
+    const gameHtml = cleanGame
+      ? `<a class="live-game-pill${boxArt ? '' : ' live-game-pill--noart'}" href="${escapeHtml(gameSlug)}" target="_blank" rel="noopener noreferrer">${
+          boxArt ? `<img class="live-game-art" src="${escapeHtml(boxArt)}" alt="" loading="lazy">` : ''
+        }<span>${escapeHtml(cleanGame)}</span></a>`
+      : '';
+
+    const tagsHtml = tags
+      .map((t) => `<span class="live-tag-chip">${escapeHtml(t)}</span>`)
+      .join('');
+
+    const uptimeText = startedAt ? formatUptimeClock(startedAt) : '';
+    const chatBtnLabel = state.chatMode === 'off' ? 'Show Chat' : 'Hide Chat';
+
+    card.innerHTML = `
+      <div class="live-card-left">
+        <a class="live-avatar-wrap" href="${escapeHtml(twitchUrl)}" target="_blank" rel="noopener noreferrer" title="Open ${escapeHtml(displayName)} on Twitch">
+          <img class="live-avatar-img" src="${escapeHtml(avatar)}" alt="${escapeHtml(displayName)}">
+          <span class="live-avatar-badge">${isFallback ? '24/7' : 'LIVE'}</span>
+        </a>
+        <div class="live-identity">
+          <div class="live-channel-row">
+            <a class="live-channel-name" href="${escapeHtml(twitchUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(displayName)}${partnerSvg}</a>
+            ${followers > 0 ? `<span class="live-followers-pill">${escapeHtml(formatCompactCount(followers))} followers</span>` : ''}
+            ${isFallback ? `<span class="live-fallback-notice">${escapeHtml(primaryCh)} offline &middot; 24/7 Rerun</span>` : ''}
+          </div>
+          <h2 class="live-stream-title">${escapeHtml(liveTitle)}</h2>
+          ${(gameHtml || tagsHtml) ? `<div class="live-meta-chips">${gameHtml}${tagsHtml}</div>` : ''}
+        </div>
+      </div>
+
+      <div class="live-card-right">
+        <div class="live-stats-row">
+          <span class="live-stat-pill live-stat-pill--viewers" title="Current viewers">
+            <span class="live-pulse-dot" aria-hidden="true"></span>
+            <span>${escapeHtml(viewers.toLocaleString())} watching</span>
+          </span>
+          ${uptimeText ? `
+          <span class="live-stat-pill" title="Stream uptime">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm0 18a8 8 0 1 1 8-8 8 8 0 0 1-8 8zm.5-13H11v6l5.2 3.1.8-1.2-4.5-2.7z"/></svg>
+            <span id="live-uptime-clock">${escapeHtml(uptimeText)}</span>
+          </span>` : ''}
+        </div>
+        <div class="live-actions-row">
+          <button type="button" id="live-card-chat-btn" class="btn-subtle">${chatBtnLabel}</button>
+          <button type="button" id="live-card-popout-btn" class="btn-subtle" title="Open Twitch chat in a popup window">Popout Chat</button>
+          <button type="button" id="live-card-copy-btn" class="btn-subtle" title="Copy link to live page">Copy Link</button>
+          <a class="live-twitch-cta" href="${escapeHtml(twitchUrl)}" target="_blank" rel="noopener noreferrer">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4.265 3 3 6.236v13.223h4.502V21l2.531.85 2.392-2.391h3.658l4.923-4.924V3H4.265zm15.052 10.691-2.813 2.814h-4.502l-2.391 2.391v-2.391H5.813V4.688h13.504v9.003zm-2.812-5.767v4.923h-1.688V7.924h1.688zm-4.502 0v4.923h-1.688V7.924h1.688z"/></svg>
+            <span>Watch on Twitch</span>
+          </a>
+        </div>
+      </div>
+    `;
+
+    const chatBtn = document.getElementById('live-card-chat-btn');
+    if (chatBtn) {
+      chatBtn.addEventListener('click', () => {
+        state.chatMode = state.chatMode === 'off' ? 'side' : 'off';
+        try { localStorage.setItem('vods_chat_mode', state.chatMode); } catch (_) {}
+        updateChatToggleUi();
+        chatBtn.textContent = state.chatMode === 'off' ? 'Show Chat' : 'Hide Chat';
+      });
+    }
+
+    const popoutBtn = document.getElementById('live-card-popout-btn');
+    if (popoutBtn) {
+      popoutBtn.addEventListener('click', () => {
+        const popUrl = `https://www.twitch.tv/popout/${encodeURIComponent(channelLogin)}/chat?popout=`;
+        window.open(popUrl, `twitch_chat_${channelLogin}`, 'width=400,height=700,noopener,noreferrer');
+      });
+    }
+
+    const copyBtn = document.getElementById('live-card-copy-btn');
+    if (copyBtn) {
+      copyBtn.addEventListener('click', async () => {
+        const ok = await copyTextToClipboard(window.location.origin + '/');
+        if (ok) {
+          copyBtn.textContent = 'Copied!';
+          setTimeout(() => { copyBtn.textContent = 'Copy Link'; }, 1400);
+        }
+      });
+    }
+
+    stopLiveUptimeTimer();
+    if (startedAt) {
+      liveUptimeTimer = setInterval(() => {
+        const clockEl = document.getElementById('live-uptime-clock');
+        if (!clockEl || !state.isWatchingLive) {
+          stopLiveUptimeTimer();
+          return;
+        }
+        clockEl.textContent = formatUptimeClock(startedAt);
+      }, 1000);
+    }
+  }
+
   function selectLiveStream(liveData, opts) {
     const options = opts || {};
     if (!liveData || !liveData.live) return;
@@ -3023,34 +3178,13 @@
       el.monitorViewport.classList.remove('is-controls-visible', 'is-cursor-hidden');
     }
 
+    renderLiveStreamCard(liveData, channelLogin, isFallback);
+
     const liveTitle = liveData.title || `${liveData.channel || channelLogin} on Twitch`;
-    const badgeHtml = isFallback
-      ? '<span class="live-inline-badge live-inline-badge--rerun">24/7</span>'
-      : '<span class="live-inline-badge">LIVE</span>';
-    el.deckTitle.innerHTML = `${badgeHtml}${escapeHtml(liveTitle)}`;
-
-    const subheaderEl = document.getElementById('deck-streamed-subheader');
-    if (subheaderEl) {
-      const hasViewers = typeof liveData.viewers === 'number' && liveData.viewers > 0;
-      if (hasViewers) {
-        subheaderEl.innerHTML = `<span id="deck-date" class="mono-num">${escapeHtml(liveData.viewers.toLocaleString())}</span> watching`;
-      } else {
-        subheaderEl.innerHTML = isFallback ? '24/7 Rerun Stream' : 'Live now on Twitch';
-      }
-    }
-
-    const cleanGame = (liveData.game || '').trim();
-    const submetaDot = document.querySelector('.player-submeta .meta-dot');
-    el.deckGame.textContent = cleanGame || (isFallback ? '24/7 Rerun' : 'Live Stream');
-    el.deckDuration.textContent = '';
-    el.deckDuration.hidden = true;
-    if (submetaDot) submetaDot.hidden = true;
+    el.deckTitle.textContent = liveTitle;
     el.monitorReelIndicator.hidden = true;
     el.tapeSelectorPanel.hidden = true;
     el.tapeSelectorGrid.innerHTML = '';
-
-    const twitchUrl = liveData.url || `https://www.twitch.tv/${encodeURIComponent(channelLogin)}`;
-    el.deckLinks.innerHTML = `<a class="btn-subtle" href="${escapeHtml(twitchUrl)}" target="_blank" rel="noopener noreferrer">Watch on Twitch &nearr;</a>`;
 
     // Finalize `#theater-stage` grid columns (`is-live-stream` + chat sidebar)
     // and snap into view BEFORE mounting the Twitch iframe so Chrome's IOv2
@@ -3241,8 +3375,15 @@
   }
 
   function restoreDateSubheaderDom() {
-    if (!state.isWatchingLive && el.theaterStage) {
-      el.theaterStage.classList.remove('is-live-stream');
+    stopLiveUptimeTimer();
+    const liveCard = document.getElementById('live-stream-card');
+    const vodInfo = document.getElementById('vod-player-info');
+    if (!state.isWatchingLive) {
+      if (liveCard) liveCard.hidden = true;
+      if (vodInfo) vodInfo.hidden = false;
+      if (el.theaterStage) {
+        el.theaterStage.classList.remove('is-live-stream');
+      }
     }
     const subheaderEl = document.getElementById('deck-streamed-subheader');
     if (subheaderEl && !subheaderEl.textContent.startsWith('Streamed ')) {

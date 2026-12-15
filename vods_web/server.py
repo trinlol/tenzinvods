@@ -224,7 +224,11 @@ def fetch_twitch_live_status(channel: str) -> dict[str, Any]:
             "query": (
                 "query($login: String!) { "
                 "user(login: $login) { "
-                "displayName stream { id title viewersCount createdAt game { name } } "
+                "displayName profileImageURL(width: 150) "
+                "roles { isPartner } followers { totalCount } "
+                "stream { id title viewersCount createdAt "
+                "freeformTags { name } "
+                "game { name boxArtURL(width: 72, height: 96) } } "
                 "} }"
             ),
             "variables": {"login": login},
@@ -253,12 +257,26 @@ def fetch_twitch_live_status(channel: str) -> dict[str, Any]:
         return base
 
     game_obj = stream.get("game") or {}
+    roles_obj = user.get("roles") or {}
+    followers_obj = user.get("followers") or {}
+    raw_tags = stream.get("freeformTags") or []
+    tags = [
+        str(t.get("name") or "").strip()
+        for t in raw_tags
+        if isinstance(t, dict) and str(t.get("name") or "").strip()
+    ][:6]
+
     return {
         "live": True,
         "channel": str(user.get("displayName") or channel),
         "url": f"https://www.twitch.tv/{login}",
         "title": str(stream.get("title") or ""),
         "game": str(game_obj.get("name") or ""),
+        "game_box_art": str(game_obj.get("boxArtURL") or ""),
+        "avatar": str(user.get("profileImageURL") or ""),
+        "is_partner": bool(roles_obj.get("isPartner")),
+        "followers": int(followers_obj.get("totalCount") or 0),
+        "tags": tags,
         "viewers": int(stream.get("viewersCount") or 0),
         "started_at": str(stream.get("createdAt") or ""),
     }
