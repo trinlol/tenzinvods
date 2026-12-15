@@ -1022,7 +1022,8 @@
     for (let i = 0; i < tokens.length; i += 1) {
       const tok = tokens[i];
       if (!tok) continue;
-      const emoteUrl = thirdPartyEmotes.get(tok);
+      const cleanTok = tok.replace(/[\u034f\u200b\u200c\u200d\ufeff\u{e0000}-\u{e007f}]/gu, '');
+      const emoteUrl = thirdPartyEmotes.get(tok) || (cleanTok ? thirdPartyEmotes.get(cleanTok) : '');
       if (emoteUrl) {
         const safeName = escapeHtml(tok);
         out.push(

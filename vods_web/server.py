@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import gzip
 import hashlib
 import hmac
@@ -190,10 +191,19 @@ def fetch_twitch_live_status(channel: str) -> dict[str, Any]:
 _EMOTES_CACHE_TTL_SEC = 900.0
 
 
-def _http_get_json(url: str, timeout: float = 5.0) -> Any:
-    req = urllib.request.Request(url, headers={"User-Agent": "tenzinvods/1.0"})
+def _http_get_json(url: str, timeout: float = 10.0) -> Any:
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": "tenzinvods/1.0",
+            "Accept-Encoding": "gzip",
+        },
+    )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+        raw = resp.read()
+        if (resp.headers.get("Content-Encoding") or "").lower() == "gzip":
+            raw = gzip.decompress(raw)
+        return json.loads(raw.decode("utf-8"))
 
 
 def _resolve_twitch_user_id(channel: str) -> str:
@@ -290,11 +300,39 @@ def fetch_third_party_emotes(channel: str) -> dict[str, Any]:
         except Exception:
             pass
 
-        # 5. 7TV channel (highest priority)
+        # 5. 7TV channel: load all user emote sets as fallbacks, then active Twitch set (highest priority)
         try:
             data = _http_get_json(f"https://7tv.io/v3/users/twitch/{user_id}") or {}
-            em_set = data.get("emote_set") or {}
-            for e in em_set.get("emotes") or []:
+            active_set = data.get("emote_set") or {}
+            active_set_id = str(active_set.get("id") or "")
+            stv_user_id = str(((data.get("user") or {}).get("id")) or "").strip()
+
+            if stv_user_id:
+                try:
+                    u_data = _http_get_json(f"https://7tv.io/v3/users/{stv_user_id}", timeout=12.0) or {}
+                    extra_ids = [
+                        str((s_meta or {}).get("id") or "").strip()
+                        for s_meta in (u_data.get("emote_sets") or [])
+                    ]
+                    extra_ids = [sid for sid in extra_ids if sid and sid != active_set_id]
+                    if extra_ids:
+                        def _load_set(sid: str) -> list[dict[str, Any]]:
+                            try:
+                                sf = _http_get_json(f"https://7tv.io/v3/emote-sets/{sid}", timeout=12.0) or {}
+                                return list(sf.get("emotes") or [])
+                            except Exception:
+                                return []
+                        with ThreadPoolExecutor(max_workers=min(4, len(extra_ids))) as pool:
+                            for set_emotes in pool.map(_load_set, extra_ids):
+                                for e in set_emotes:
+                                    name = e.get("name")
+                                    eid = e.get("id")
+                                    if name and eid:
+                                        emotes[str(name)] = f"https://cdn.7tv.app/emote/{eid}/2x.webp"
+                except Exception:
+                    pass
+
+            for e in active_set.get("emotes") or []:
                 name = e.get("name")
                 eid = e.get("id")
                 if name and eid:
