@@ -217,6 +217,36 @@ body.is-holiday-newyear .holiday-toggle-btn.is-active {
   background: rgba(253, 230, 138, 0.1);
 }
 
+body.is-holiday-valentines .holiday-toggle-btn.is-active {
+  color: #fecdd3;
+  border-color: rgba(251, 113, 133, 0.42);
+  background: rgba(251, 113, 133, 0.11);
+}
+
+body.is-holiday-stpatricks .holiday-toggle-btn.is-active {
+  color: #bbf7d0;
+  border-color: rgba(52, 211, 153, 0.42);
+  background: rgba(16, 185, 129, 0.12);
+}
+
+body.is-holiday-summer .holiday-toggle-btn.is-active {
+  color: #fde68a;
+  border-color: rgba(251, 191, 36, 0.42);
+  background: rgba(251, 191, 36, 0.11);
+}
+
+body.is-holiday-july4 .holiday-toggle-btn.is-active {
+  color: #dbeafe;
+  border-color: rgba(96, 165, 250, 0.45);
+  background: linear-gradient(90deg, rgba(239, 68, 68, 0.14), rgba(255, 255, 255, 0.08), rgba(59, 130, 246, 0.16));
+}
+
+body.is-holiday-halloween .holiday-toggle-btn.is-active {
+  color: #fed7aa;
+  border-color: rgba(251, 146, 60, 0.45);
+  background: rgba(249, 115, 22, 0.13);
+}
+
 /* Snow cap resting cleanly on the top edge of the chat box, legal/FAQ box, and playlists box */
 body.is-holiday-christmas .chat-sidebar {
   overflow: visible;
@@ -249,7 +279,13 @@ body.is-holiday-christmas .yt-playlists-panel::before {
   filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.28));
 }
 
-body.is-holiday-christmas .legal-card {
+body.is-holiday-christmas .legal-card,
+body.is-holiday-newyear .legal-card,
+body.is-holiday-valentines .legal-card,
+body.is-holiday-stpatricks .legal-card,
+body.is-holiday-summer .legal-card,
+body.is-holiday-july4 .legal-card,
+body.is-holiday-halloween .legal-card {
   position: relative;
 }
 
@@ -265,6 +301,75 @@ body.is-holiday-christmas .yt-playlists-panel {
 body.is-holiday-christmas .yt-playlists-panel::before {
   top: -9px;
   height: 16px;
+}
+
+/* Subtle seasonal top-edge accent bars for the other preset holidays */
+body.is-holiday-newyear .chat-sidebar::after,
+body.is-holiday-newyear .legal-card::after,
+body.is-holiday-valentines .chat-sidebar::after,
+body.is-holiday-valentines .legal-card::after,
+body.is-holiday-stpatricks .chat-sidebar::after,
+body.is-holiday-stpatricks .legal-card::after,
+body.is-holiday-summer .chat-sidebar::after,
+body.is-holiday-summer .legal-card::after,
+body.is-holiday-july4 .chat-sidebar::after,
+body.is-holiday-july4 .legal-card::after,
+body.is-holiday-halloween .chat-sidebar::after,
+body.is-holiday-halloween .legal-card::after {
+  content: "";
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  top: 0;
+  height: 2px;
+  border-radius: 2px;
+  pointer-events: none;
+  z-index: 8;
+}
+
+body.is-holiday-newyear .chat-sidebar::after,
+body.is-holiday-newyear .legal-card::after {
+  background: linear-gradient(90deg, transparent, rgba(253, 230, 138, 0.7), rgba(196, 181, 253, 0.55), transparent);
+}
+
+body.is-holiday-valentines .chat-sidebar::after,
+body.is-holiday-valentines .legal-card::after {
+  background: linear-gradient(90deg, transparent, rgba(251, 113, 133, 0.72), rgba(251, 207, 232, 0.65), transparent);
+}
+
+body.is-holiday-stpatricks .chat-sidebar::after,
+body.is-holiday-stpatricks .legal-card::after {
+  background: linear-gradient(90deg, transparent, rgba(52, 211, 153, 0.75), rgba(253, 230, 138, 0.55), transparent);
+}
+
+body.is-holiday-summer .chat-sidebar::after,
+body.is-holiday-summer .legal-card::after {
+  background: linear-gradient(90deg, transparent, rgba(251, 191, 36, 0.68), rgba(125, 211, 252, 0.55), transparent);
+}
+
+body.is-holiday-july4 .chat-sidebar::after,
+body.is-holiday-july4 .legal-card::after {
+  background: linear-gradient(90deg, transparent, rgba(248, 113, 113, 0.75) 28%, rgba(248, 250, 252, 0.72) 50%, rgba(96, 165, 250, 0.78) 72%, transparent);
+}
+
+body.is-holiday-halloween .chat-sidebar::after,
+body.is-holiday-halloween .legal-card::after {
+  background: linear-gradient(90deg, transparent, rgba(251, 146, 60, 0.78), rgba(192, 132, 252, 0.62), transparent);
+}
+
+/* Subtle corner cobweb accent on Halloween for chat & legal cards */
+body.is-holiday-halloween .chat-sidebar::before,
+body.is-holiday-halloween .legal-card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 68px;
+  height: 68px;
+  pointer-events: none;
+  z-index: 7;
+  opacity: 0.24;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 80'%3E%3Cg fill='none' stroke='%23e2e8f0' stroke-width='1'%3E%3Cpath d='M80 0 L0 0 M80 0 L80 80 M80 0 L12 34 M80 0 L34 68 M80 0 L56 78 M80 0 L22 14'/%3E%3Cpath d='M60 0 Q58 14 48 18 Q44 28 32 30 Q26 42 16 44'/%3E%3Cpath d='M40 0 Q38 22 24 30 Q18 44 4 50'/%3E%3Cpath d='M70 0 Q68 8 64 10 Q62 16 56 18'/%3E%3C/g%3E%3C/svg%3E") no-repeat top right / contain;
 }
 
 @media (max-width: 720px) {
