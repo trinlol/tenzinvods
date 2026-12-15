@@ -1,6 +1,6 @@
-/* Seasonal cosy title theme:
- * - Dec 1 through Dec 27 (inclusive): soft fairy lights + gentle snow
- * - Dec 28 through Jan 3 (inclusive): soft New Year fireworks
+/* Seasonal title theme:
+ * - Dec 1 through Dec 27 (inclusive): snow cap sitting softly over the title
+ * - Dec 28 through Jan 3 (inclusive): subtle New Year fireworks around the title
  * Preview anytime with ?holiday=christmas, ?holiday=newyear, or ?holiday=none
  */
 (() => {
@@ -51,77 +51,16 @@
     return { canvas, resize };
   }
 
-  function mountChristmas(titleEl, reducedMotion) {
+  function mountChristmas(titleEl) {
     titleEl.classList.add('is-holiday-christmas');
 
-    // Delicate warm fairy-light strand perched softly along the top of the title
-    const lights = document.createElement('span');
-    lights.className = 'title-xmas-lights';
-    lights.setAttribute('aria-hidden', 'true');
-    lights.innerHTML =
-      '<svg viewBox="0 0 220 18" preserveAspectRatio="none" focusable="false">' +
-      '<path class="xmas-wire" d="M2 3 Q 38 11, 74 4 T 146 5 T 218 3" fill="none" />' +
-      '<circle class="xmas-bulb b1" cx="18" cy="6.5" r="2.2" />' +
-      '<circle class="xmas-bulb b2" cx="48" cy="8.2" r="2.2" />' +
-      '<circle class="xmas-bulb b3" cx="80" cy="4.8" r="2.2" />' +
-      '<circle class="xmas-bulb b4" cx="112" cy="8.0" r="2.2" />' +
-      '<circle class="xmas-bulb b5" cx="144" cy="5.5" r="2.2" />' +
-      '<circle class="xmas-bulb b6" cx="176" cy="8.2" r="2.2" />' +
-      '<circle class="xmas-bulb b7" cx="204" cy="5.2" r="2.2" />' +
-      '</svg>';
-    titleEl.appendChild(lights);
-
-    if (reducedMotion) return;
-
-    const { resize } = createTitleCanvas(titleEl, 14, 10);
-    let dims = resize();
-    window.addEventListener('resize', () => { dims = resize(); });
-
-    const flakes = [];
-    const flakeCount = 20;
-    for (let i = 0; i < flakeCount; i += 1) {
-      flakes.push({
-        x: Math.random() * dims.w,
-        y: Math.random() * dims.h,
-        r: 0.7 + Math.random() * 1.35,
-        vy: 0.14 + Math.random() * 0.22,
-        vx: (Math.random() - 0.5) * 0.12,
-        phase: Math.random() * Math.PI * 2,
-        alpha: 0.22 + Math.random() * 0.42,
-      });
-    }
-
-    let lastTs = performance.now();
-    function tick(now) {
-      requestAnimationFrame(tick);
-      if (document.hidden || !dims.ctx) return;
-      const dt = Math.min(40, now - lastTs) / 16.67;
-      lastTs = now;
-      const { w, h, ctx } = dims;
-      ctx.clearRect(0, 0, w, h);
-
-      for (let i = 0; i < flakes.length; i += 1) {
-        const f = flakes[i];
-        f.phase += 0.018 * dt;
-        f.y += f.vy * dt;
-        f.x += (f.vx + Math.sin(f.phase) * 0.14) * dt;
-
-        if (f.y > h + 3) {
-          f.y = -3;
-          f.x = Math.random() * w;
-        }
-        if (f.x < -4) f.x = w + 3;
-        if (f.x > w + 4) f.x = -3;
-
-        // Soft fade near top & bottom edges
-        const edgeFade = Math.min(1, Math.max(0, Math.min(f.y / 8, (h - f.y) / 8)));
-        ctx.beginPath();
-        ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(244, 248, 255, ${(f.alpha * edgeFade).toFixed(3)})`;
-        ctx.fill();
-      }
-    }
-    requestAnimationFrame(tick);
+    const img = document.createElement('img');
+    img.className = 'title-snow-cap';
+    img.src = '/static/snow-cap.png';
+    img.alt = '';
+    img.setAttribute('aria-hidden', 'true');
+    img.decoding = 'async';
+    titleEl.appendChild(img);
   }
 
   function mountNewYear(titleEl, reducedMotion) {
@@ -228,7 +167,7 @@
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     if (mode === 'christmas') {
-      mountChristmas(titleEl, reducedMotion);
+      mountChristmas(titleEl);
     } else if (mode === 'newyear') {
       mountNewYear(titleEl, reducedMotion);
     }
