@@ -424,6 +424,187 @@ def fetch_third_party_emotes(channel: str) -> dict[str, Any]:
     }
 
 
+_STREAMER_LOGS_CACHE_TTL_SEC = 180.0
+_DEFAULT_STREAMER_LOG_CHANNELS: tuple[str, ...] = (
+    "tenzinniznet",
+    "erobb221",
+    "zoil",
+    "nymn",
+    "knut",
+    "qtcinderella",
+    "agent00",
+    "xqc",
+    "jasontheween",
+    "cinna",
+    "extraemily",
+    "simply",
+    "pokelawls",
+    "alinity",
+    "cyr",
+    "shroud",
+    "emiru",
+    "maya",
+    "forsen",
+    "fanfan",
+    "lacari",
+    "esfandtv",
+    "mizkif",
+    "clintstevens",
+    "brittt",
+    "nmplol",
+    "squeex",
+    "russell",
+    "dareon",
+    "wakewilder",
+    "arther",
+    "katchii",
+    "sodapoppin",
+    "tyler1",
+    "ludwig",
+    "pokimane",
+    "hasanabi",
+    "willneff",
+)
+
+
+def _parse_irc_emotes_tag(raw_tag: str) -> list[dict[str, Any]]:
+    """Parse Twitch IRC emotes tag ('id:start-end,start2-end2/id2:s-e') into sorted spans."""
+    spans: list[dict[str, Any]] = []
+    if not raw_tag:
+        return spans
+    for entry in str(raw_tag).split("/"):
+        if ":" not in entry:
+            continue
+        eid, positions = entry.split(":", 1)
+        eid = eid.strip()
+        if not eid:
+            continue
+        for rng in positions.split(","):
+            if "-" not in rng:
+                continue
+            s_raw, e_raw = rng.split("-", 1)
+            try:
+                s_i, e_i = int(s_raw), int(e_raw)
+                if 0 <= s_i <= e_i:
+                    spans.append({"id": eid, "start": s_i, "end": e_i})
+            except ValueError:
+                continue
+    spans.sort(key=lambda item: item["start"])
+    return spans
+
+
+def _resolve_log_channels(primary_channel: str) -> list[str]:
+    """Build deduplicated list of Twitch channels to query for streamer chat logs."""
+    raw = (os.environ.get("STREAMER_LOG_CHANNELS") or "").strip()
+    seen: set[str] = set()
+    out: list[str] = []
+
+    def _add(name: str) -> None:
+        clean = (name or "").strip().lstrip("#@").lower()
+        if clean and clean not in seen:
+            seen.add(clean)
+            out.append(clean)
+
+    _add(primary_channel)
+    if raw:
+        for ch in raw.split(","):
+            _add(ch)
+    else:
+        for ch in _DEFAULT_STREAMER_LOG_CHANNELS:
+            _add(ch)
+    return out
+
+
+def fetch_streamer_chat_logs(
+    username: str,
+    channels: list[str] | None = None,
+    per_channel_limit: int = 12,
+    max_messages: int = 80,
+) -> dict[str, Any]:
+    """Fetch recent Twitch chat messages sent by `username` across channels via public Rustlog."""
+    clean_user = (username or "").strip().lstrip("@").lower()
+    target_channels = channels if channels is not None else _resolve_log_channels(clean_user)
+    if not clean_user or not target_channels:
+        return {
+            "ok": True,
+            "user": clean_user,
+            "fetched_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+            "channels": [],
+            "messages": [],
+        }
+
+    def _fetch_channel(ch: str) -> list[dict[str, Any]]:
+        for base in ("https://logs.spanix.team", "https://logs.ivr.fi"):
+            url = (
+                f"{base}/channel/{ch}/user/{clean_user}"
+                f"?reverse&json&limit={per_channel_limit}"
+            )
+            try:
+                payload = _http_get_json(url, timeout=6.0)
+            except Exception:
+                continue
+            raw_msgs = (payload or {}).get("messages") if isinstance(payload, dict) else None
+            if not isinstance(raw_msgs, list):
+                continue
+            parsed: list[dict[str, Any]] = []
+            for m in raw_msgs:
+                if not isinstance(m, dict):
+                    continue
+                # type 1 = PRIVMSG (actual typed message; skip timeouts/raids/anniversary notices)
+                msg_type = m.get("type")
+                if msg_type is not None and msg_type != 1:
+                    continue
+                text = str(m.get("text") or "").strip()
+                ts = str(m.get("timestamp") or "").strip()
+                if not text or not ts:
+                    continue
+                tags = m.get("tags") if isinstance(m.get("tags"), dict) else {}
+                parsed.append(
+                    {
+                        "id": str(m.get("id") or f"{ch}:{ts}:{text[:24]}"),
+                        "channel": str(m.get("channel") or ch).strip().lower(),
+                        "display_name": str(m.get("displayName") or username).strip(),
+                        "text": text,
+                        "timestamp": ts,
+                        "emotes": _parse_irc_emotes_tag(str(tags.get("emotes") or "")),
+                    }
+                )
+            return parsed
+        return []
+
+    all_msgs: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    workers = max(1, min(10, len(target_channels)))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for ch_msgs in pool.map(_fetch_channel, target_channels):
+            for msg in ch_msgs:
+                mid = msg["id"]
+                if mid in seen_ids:
+                    continue
+                seen_ids.add(mid)
+                all_msgs.append(msg)
+
+    all_msgs.sort(key=lambda m: m["timestamp"], reverse=True)
+    trimmed = all_msgs[:max_messages]
+
+    ch_counts: dict[str, int] = {}
+    for msg in trimmed:
+        c = msg["channel"]
+        ch_counts[c] = ch_counts.get(c, 0) + 1
+    channel_summary = [
+        {"channel": c, "count": cnt}
+        for c, cnt in sorted(ch_counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    ]
+
+    return {
+        "ok": True,
+        "user": clean_user,
+        "fetched_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "channels": channel_summary,
+        "messages": trimmed,
+    }
+
+
 def _dir_size_bytes(path: Path) -> int:
     total = 0
     try:
@@ -906,6 +1087,92 @@ def create_app(
         data = _refresh_emotes_sync()
         resp = jsonify(data)
         resp.headers["Cache-Control"] = "public, max-age=900"
+        return resp
+
+    _logs_cache_path = cfg.db_path.parent / "streamer_logs_cache.json"
+    _logs_cache: dict[str, Any] = {"ts": 0.0, "data": None, "refreshing": False}
+    _logs_lock = threading.Lock()
+
+    def _load_logs_from_disk() -> None:
+        try:
+            if not _logs_cache_path.is_file():
+                return
+            raw = json.loads(_logs_cache_path.read_text(encoding="utf-8"))
+            if (
+                isinstance(raw, dict)
+                and raw.get("user", "").lower() == cfg.twitch_channel.lower()
+                and isinstance(raw.get("messages"), list)
+            ):
+                age = max(0.0, time.time() - _logs_cache_path.stat().st_mtime)
+                with _logs_lock:
+                    _logs_cache["data"] = raw
+                    _logs_cache["ts"] = time.monotonic() - age
+        except Exception:
+            pass
+
+    def _refresh_logs_sync() -> dict[str, Any]:
+        data = fetch_streamer_chat_logs(cfg.twitch_channel)
+        now_ts = time.monotonic()
+        with _logs_lock:
+            if data.get("messages") or _logs_cache.get("data") is None:
+                _logs_cache["ts"] = now_ts
+                _logs_cache["data"] = data
+            _logs_cache["refreshing"] = False
+        if data.get("messages"):
+            try:
+                tmp_path = _logs_cache_path.with_suffix(".json.tmp")
+                tmp_path.write_text(
+                    json.dumps(data, ensure_ascii=False), encoding="utf-8"
+                )
+                os.replace(tmp_path, _logs_cache_path)
+            except Exception:
+                pass
+        return data
+
+    def _trigger_logs_refresh_async() -> None:
+        with _logs_lock:
+            if _logs_cache.get("refreshing"):
+                return
+            _logs_cache["refreshing"] = True
+
+        def _bg() -> None:
+            try:
+                _refresh_logs_sync()
+            except Exception:
+                with _logs_lock:
+                    _logs_cache["refreshing"] = False
+
+        threading.Thread(target=_bg, name="streamer-logs-refresh", daemon=True).start()
+
+    _load_logs_from_disk()
+    if store is None and not os.environ.get("PYTEST_CURRENT_TEST"):
+        with _logs_lock:
+            need_logs_warm = (
+                _logs_cache.get("data") is None
+                or (time.monotonic() - float(_logs_cache.get("ts", 0.0)))
+                >= _STREAMER_LOGS_CACHE_TTL_SEC
+            )
+        if need_logs_warm:
+            _trigger_logs_refresh_async()
+
+    @flask_app.get("/api/streamer-logs")
+    def api_streamer_logs() -> Response:
+        now_ts = time.monotonic()
+        force_refresh = (request.args.get("refresh") or "").strip() == "1"
+        with _logs_lock:
+            cached = _logs_cache.get("data")
+            age = now_ts - float(_logs_cache.get("ts", 0.0))
+
+        if cached is not None:
+            if age >= _STREAMER_LOGS_CACHE_TTL_SEC or (force_refresh and age >= 30.0):
+                _trigger_logs_refresh_async()
+            resp = jsonify(cached)
+            resp.headers["Cache-Control"] = "public, max-age=60"
+            return resp
+
+        data = _refresh_logs_sync()
+        resp = jsonify(data)
+        resp.headers["Cache-Control"] = "public, max-age=60"
         return resp
 
     @flask_app.get("/api/catalog")

@@ -3381,6 +3381,208 @@
     }
   });
 
+  /* ------------------------------------------------------------------------
+     Left-Side Streamer Twitch Chat Logs Drawer
+     ------------------------------------------------------------------------ */
+  const logsTabBtn = document.getElementById('streamer-logs-tab');
+  const logsDrawer = document.getElementById('streamer-logs-drawer');
+  const logsCloseBtn = document.getElementById('streamer-logs-close');
+  const logsRefreshBtn = document.getElementById('streamer-logs-refresh');
+  const logsFilterSel = document.getElementById('streamer-logs-channel-filter');
+  const logsListEl = document.getElementById('streamer-logs-list');
+  const logsSubtitleEl = document.getElementById('streamer-logs-subtitle');
+  const logsUpdatedEl = document.getElementById('streamer-logs-updated');
+
+  let streamerLogsData = null;
+  let streamerLogsLoading = false;
+
+  function formatRelativeTime(isoStr) {
+    const ms = Date.parse(isoStr || '');
+    if (!Number.isFinite(ms)) return '';
+    const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+    if (diffSec < 60) return `${diffSec}s ago`;
+    if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+    if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+    const days = Math.floor(diffSec / 86400);
+    if (days < 30) return `${days}d ago`;
+    const d = new Date(ms);
+    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  }
+
+  function renderLogTextWithEmotesAndLinks(text, ircEmotes) {
+    const raw = String(text || '');
+    const chars = Array.from(raw);
+    const spans = Array.isArray(ircEmotes) ? ircEmotes : [];
+
+    function renderPlainSegment(seg) {
+      if (!seg) return '';
+      const urlRe = /(https?:\/\/[^\s<>()"']{1,400})/g;
+      let out = '';
+      let last = 0;
+      let m;
+      while ((m = urlRe.exec(seg)) !== null) {
+        if (m.index > last) {
+          out += renderTextWithThirdPartyEmotes(seg.slice(last, m.index));
+        }
+        const url = m[1];
+        out += `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(url)}</a>`;
+        last = m.index + url.length;
+      }
+      if (last < seg.length) {
+        out += renderTextWithThirdPartyEmotes(seg.slice(last));
+      }
+      return out;
+    }
+
+    if (!spans.length) {
+      return renderPlainSegment(raw);
+    }
+
+    const parts = [];
+    let cursor = 0;
+    for (let i = 0; i < spans.length; i += 1) {
+      const sp = spans[i];
+      const s = Number(sp.start);
+      const e = Number(sp.end);
+      if (!Number.isFinite(s) || !Number.isFinite(e) || s < cursor || e >= chars.length) continue;
+      if (s > cursor) {
+        parts.push(renderPlainSegment(chars.slice(cursor, s).join('')));
+      }
+      const alt = escapeHtml(chars.slice(s, e + 1).join(''));
+      const eid = encodeURIComponent(String(sp.id || ''));
+      parts.push(
+        `<img class="chat-emote" src="https://static-cdn.jtvnw.net/emoticons/v2/${eid}/default/dark/1.0" alt="${alt}" title="${alt}" loading="lazy">`
+      );
+      cursor = e + 1;
+    }
+    if (cursor < chars.length) {
+      parts.push(renderPlainSegment(chars.slice(cursor).join('')));
+    }
+    return parts.join('');
+  }
+
+  function renderStreamerLogs() {
+    if (!logsListEl) return;
+    if (!streamerLogsData || !Array.isArray(streamerLogsData.messages)) {
+      logsListEl.innerHTML = '<div class="streamer-logs-empty">No recent messages found.</div>';
+      return;
+    }
+
+    const selectedChan = logsFilterSel ? String(logsFilterSel.value || '').toLowerCase() : '';
+    const msgs = selectedChan
+      ? streamerLogsData.messages.filter((m) => String(m.channel || '').toLowerCase() === selectedChan)
+      : streamerLogsData.messages;
+
+    if (!msgs.length) {
+      logsListEl.innerHTML = '<div class="streamer-logs-empty">No messages in this channel.</div>';
+      return;
+    }
+
+    logsListEl.innerHTML = msgs
+      .map((m) => {
+        const ch = String(m.channel || '').toLowerCase();
+        const rel = formatRelativeTime(m.timestamp);
+        const exact = m.timestamp ? new Date(m.timestamp).toLocaleString() : '';
+        const bodyHtml = renderLogTextWithEmotesAndLinks(m.text, m.emotes);
+        return `
+          <div class="streamer-log-row">
+            <div class="streamer-log-meta">
+              <a class="streamer-log-chan" href="https://www.twitch.tv/${encodeURIComponent(ch)}" target="_blank" rel="noopener noreferrer">#${escapeHtml(ch)}</a>
+              <span class="streamer-log-time" title="${escapeHtml(exact)}">${escapeHtml(rel)}</span>
+            </div>
+            <div class="streamer-log-text">${bodyHtml}</div>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  function populateLogsChannelFilter() {
+    if (!logsFilterSel || !streamerLogsData) return;
+    const prev = logsFilterSel.value;
+    const chans = Array.isArray(streamerLogsData.channels) ? streamerLogsData.channels : [];
+    const total = Array.isArray(streamerLogsData.messages) ? streamerLogsData.messages.length : 0;
+    logsFilterSel.innerHTML =
+      `<option value="">All channels (${total})</option>` +
+      chans
+        .map((c) => `<option value="${escapeHtml(c.channel)}">#${escapeHtml(c.channel)} (${c.count})</option>`)
+        .join('');
+    if (prev && chans.some((c) => c.channel === prev)) {
+      logsFilterSel.value = prev;
+    }
+    if (logsSubtitleEl) {
+      logsSubtitleEl.textContent = `${total} messages across ${chans.length} channels`;
+    }
+    if (logsUpdatedEl && streamerLogsData.fetched_at) {
+      logsUpdatedEl.textContent = `Updated ${formatRelativeTime(streamerLogsData.fetched_at)}`;
+    }
+  }
+
+  async function loadStreamerLogs(forceRefresh) {
+    if (streamerLogsLoading || !logsListEl) return;
+    streamerLogsLoading = true;
+    if (logsRefreshBtn) logsRefreshBtn.classList.add('is-spinning');
+    if (!streamerLogsData) {
+      logsListEl.innerHTML = '<div class="streamer-logs-empty">Loading recent messages...</div>';
+    }
+    try {
+      const url = forceRefresh ? '/api/streamer-logs?refresh=1' : '/api/streamer-logs';
+      const resp = await fetch(url, { headers: { Accept: 'application/json' } });
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      streamerLogsData = await resp.json();
+      populateLogsChannelFilter();
+      renderStreamerLogs();
+    } catch (_) {
+      if (!streamerLogsData) {
+        logsListEl.innerHTML = '<div class="streamer-logs-empty">Could not load chat logs right now.</div>';
+      }
+    } finally {
+      streamerLogsLoading = false;
+      if (logsRefreshBtn) logsRefreshBtn.classList.remove('is-spinning');
+    }
+  }
+
+  function setLogsDrawerOpen(open) {
+    if (!logsDrawer || !logsTabBtn) return;
+    if (open) {
+      logsDrawer.hidden = false;
+      requestAnimationFrame(() => logsDrawer.classList.add('is-open'));
+      logsTabBtn.setAttribute('aria-expanded', 'true');
+      if (!streamerLogsData) {
+        loadStreamerLogs(false);
+      } else {
+        renderStreamerLogs();
+      }
+    } else {
+      logsDrawer.classList.remove('is-open');
+      logsTabBtn.setAttribute('aria-expanded', 'false');
+      setTimeout(() => {
+        if (!logsDrawer.classList.contains('is-open')) logsDrawer.hidden = true;
+      }, 220);
+    }
+  }
+
+  if (logsTabBtn && logsDrawer) {
+    logsTabBtn.addEventListener('click', () => {
+      const isOpen = logsDrawer.classList.contains('is-open');
+      setLogsDrawerOpen(!isOpen);
+    });
+    if (logsCloseBtn) {
+      logsCloseBtn.addEventListener('click', () => setLogsDrawerOpen(false));
+    }
+    if (logsRefreshBtn) {
+      logsRefreshBtn.addEventListener('click', () => loadStreamerLogs(true));
+    }
+    if (logsFilterSel) {
+      logsFilterSel.addEventListener('change', () => renderStreamerLogs());
+    }
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && logsDrawer.classList.contains('is-open')) {
+        setLogsDrawerOpen(false);
+      }
+    });
+  }
+
   updateHeaderAuthUi();
   bindEvents();
   loadThirdPartyEmotes();

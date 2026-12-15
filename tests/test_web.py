@@ -832,3 +832,63 @@ def test_admin_security_hardening(web_env, monkeypatch):
         ).status_code
         == 403
     )
+
+
+def test_streamer_logs_endpoint_filters_and_sorts(web_env, monkeypatch):
+    from vods_web import server as web_server
+
+    _, client, _, _ = web_env
+
+    def fake_http_get_json(url: str, timeout: float = 10.0):
+        if "/channel/tenzinniznet/" in url:
+            return {
+                "messages": [
+                    {
+                        "id": "m1",
+                        "type": 1,
+                        "channel": "tenzinniznet",
+                        "displayName": "TenzinNiznet",
+                        "text": "No love today boys",
+                        "timestamp": "2026-12-15T20:11:14.980Z",
+                        "tags": {"emotes": ""},
+                    },
+                    {
+                        "id": "m_sys",
+                        "type": 4,
+                        "channel": "tenzinniznet",
+                        "displayName": "TenzinNiznet",
+                        "text": "system notice should be skipped",
+                        "timestamp": "2026-12-15T21:00:00.000Z",
+                        "tags": {},
+                    },
+                ]
+            }
+        if "/channel/erobb221/" in url:
+            return {
+                "messages": [
+                    {
+                        "id": "m2",
+                        "type": 1,
+                        "channel": "erobb221",
+                        "displayName": "TenzinNiznet",
+                        "text": "tenziJUQQIN hello",
+                        "timestamp": "2026-12-15T20:55:45.000Z",
+                        "tags": {"emotes": "emotesv2_abc:0-10"},
+                    }
+                ]
+            }
+        raise RuntimeError("not found")
+
+    monkeypatch.setenv("STREAMER_LOG_CHANNELS", "tenzinniznet,erobb221")
+    monkeypatch.setattr(web_server, "_http_get_json", fake_http_get_json)
+
+    resp = client.get("/api/streamer-logs")
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data["ok"] is True
+    msgs = data["messages"]
+    assert len(msgs) == 2
+    assert msgs[0]["channel"] == "erobb221"
+    assert msgs[0]["emotes"] == [{"id": "emotesv2_abc", "start": 0, "end": 10}]
+    assert msgs[1]["channel"] == "tenzinniznet"
+    assert all(m["id"] != "m_sys" for m in msgs)

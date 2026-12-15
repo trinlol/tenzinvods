@@ -3011,3 +3011,272 @@ a.vod-yt-menu-item:hover {
 .vod-chapter-chip:hover .vod-chapter-chip-ts {
   color: #e9d8ff;
 }
+
+/* ==========================================================================
+   Left-Side Streamer Twitch Chat Logs Tab & Slide-Out Drawer
+   ========================================================================== */
+
+.streamer-logs-tab {
+  position: fixed;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 40;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.72rem 0.44rem;
+  border: 1px solid var(--border-subtle);
+  border-left: 0;
+  border-radius: 0 10px 10px 0;
+  background: rgba(29, 31, 36, 0.94);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  cursor: pointer;
+  box-shadow: 4px 6px 20px rgba(0, 0, 0, 0.35);
+  transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, transform 0.2s ease;
+}
+
+.streamer-logs-tab svg {
+  width: 15px;
+  height: 15px;
+  color: #a970ff;
+  flex-shrink: 0;
+}
+
+.streamer-logs-tab span {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  line-height: 1;
+}
+
+.streamer-logs-tab:hover,
+.streamer-logs-tab[aria-expanded="true"] {
+  color: #ffffff;
+  border-color: rgba(169, 112, 255, 0.55);
+  background: rgba(36, 39, 46, 0.98);
+}
+
+.streamer-logs-drawer {
+  position: fixed;
+  top: 60px;
+  left: 0;
+  bottom: 0;
+  width: min(370px, calc(100vw - 24px));
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  background: #1d1f24;
+  border-right: 1px solid var(--border-subtle);
+  box-shadow: 12px 0 36px rgba(0, 0, 0, 0.55);
+  transform: translateX(-100%);
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.streamer-logs-drawer.is-open {
+  transform: translateX(0);
+}
+
+.streamer-logs-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.8rem 0.9rem;
+  border-bottom: 1px solid var(--border-subtle);
+  background: rgba(0, 0, 0, 0.18);
+}
+
+.streamer-logs-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.streamer-logs-title {
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.streamer-logs-subtitle {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.streamer-logs-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.streamer-logs-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-secondary);
+  font-size: 1.05rem;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 0.14s ease, border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.streamer-logs-icon-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.streamer-logs-icon-btn:hover {
+  color: #ffffff;
+  border-color: var(--border-hover);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.streamer-logs-icon-btn.is-spinning svg {
+  animation: logs-spin 0.8s linear infinite;
+}
+
+@keyframes logs-spin {
+  to { transform: rotate(360deg); }
+}
+
+.streamer-logs-toolbar {
+  padding: 0.55rem 0.85rem;
+  border-bottom: 1px solid var(--border-subtle);
+  background: rgba(0, 0, 0, 0.08);
+}
+
+.streamer-logs-select {
+  width: 100%;
+  height: 32px;
+  padding: 0 0.6rem;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: #141518;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.8rem;
+}
+
+.streamer-logs-list {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 0.65rem 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+}
+
+.streamer-logs-empty {
+  margin: auto;
+  padding: 1.5rem 0.8rem;
+  text-align: center;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.streamer-log-row {
+  padding: 0.52rem 0.62rem;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.streamer-log-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.28rem;
+}
+
+.streamer-log-chan {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1rem 0.42rem;
+  border-radius: 4px;
+  background: rgba(145, 70, 255, 0.16);
+  border: 1px solid rgba(169, 112, 255, 0.28);
+  color: #d6bcfa;
+  font-family: var(--font-mono);
+  font-size: 0.71rem;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.streamer-log-chan:hover {
+  background: rgba(145, 70, 255, 0.28);
+  color: #ffffff;
+}
+
+.streamer-log-time {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.streamer-log-text {
+  font-size: 0.84rem;
+  line-height: 1.45;
+  color: var(--text-primary);
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.streamer-log-text a {
+  color: #93c5fd;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.streamer-logs-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.55rem 0.85rem;
+  border-top: 1px solid var(--border-subtle);
+  background: rgba(0, 0, 0, 0.16);
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.streamer-logs-foot a {
+  color: var(--text-secondary);
+  text-decoration: none;
+}
+
+.streamer-logs-foot a:hover {
+  color: var(--text-primary);
+  text-decoration: underline;
+}
+
+@media (max-width: 640px) {
+  .streamer-logs-tab {
+    top: auto;
+    bottom: 18px;
+    transform: none;
+    flex-direction: row;
+    padding: 0.48rem 0.72rem;
+  }
+  .streamer-logs-tab span {
+    writing-mode: horizontal-tb;
+    transform: none;
+  }
+}
