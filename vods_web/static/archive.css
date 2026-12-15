@@ -170,21 +170,45 @@ button, input, select {
   z-index: 1;
 }
 
-/* Snow cap resting cleanly on the top edge of the chat box, legal/FAQ box, and playlists box */
+/* Fancy cosy pine garland, holly berries, glowing lights & golden shimmer title */
 .site-title.has-xmas-lights {
-  padding-top: 0.45rem;
+  padding: 0.68rem 0.72rem 0.28rem;
+  margin-left: -0.72rem;
+  border-radius: 12px;
+  background:
+    radial-gradient(ellipse 65% 75% at 20% 15%, rgba(255, 190, 59, 0.16), transparent 72%),
+    radial-gradient(ellipse 60% 75% at 54% 15%, rgba(255, 77, 90, 0.14), transparent 72%),
+    radial-gradient(ellipse 60% 75% at 86% 15%, rgba(46, 230, 138, 0.12), transparent 72%);
+  transition: filter 0.25s ease;
+}
+
+.site-title.has-xmas-lights:hover {
+  filter: brightness(1.12);
 }
 
 .site-title.has-xmas-lights a {
-  text-shadow: 0 0 12px rgba(255, 214, 145, 0.22);
+  background: linear-gradient(
+    110deg,
+    #fffdf7 0%,
+    #ffe5a3 28%,
+    #ffffff 46%,
+    #ffd166 64%,
+    #fffdf7 100%
+  );
+  background-size: 220% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 0 10px rgba(255, 206, 115, 0.35)) drop-shadow(0 1px 2px rgba(0, 0, 0, 0.55));
+  animation: xmas-title-shimmer 7s ease-in-out infinite;
 }
 
 .title-xmas-lights {
   position: absolute;
   left: -4px;
   right: -4px;
-  top: -8px;
-  height: 18px;
+  top: -11px;
+  height: 28px;
   z-index: 3;
   pointer-events: none;
   overflow: visible;
@@ -197,35 +221,143 @@ button, input, select {
   overflow: visible;
 }
 
+.title-xmas-lights .xmas-garland-back {
+  stroke: rgba(18, 84, 48, 0.8);
+  stroke-width: 5.5;
+  stroke-linecap: round;
+  filter: blur(1.4px);
+}
+
+.title-xmas-lights .xmas-needle {
+  stroke-width: 1.25;
+  stroke-linecap: round;
+}
+
+.title-xmas-lights .xmas-needle.n1 {
+  stroke: #1f7a47;
+}
+
+.title-xmas-lights .xmas-needle.n2 {
+  stroke: #34a867;
+}
+
 .title-xmas-lights .xmas-wire {
-  stroke: rgba(180, 195, 185, 0.32);
-  stroke-width: 1.15;
+  stroke: rgba(255, 214, 128, 0.38);
+  stroke-width: 1.1;
+  stroke-dasharray: 4 3;
+}
+
+.title-xmas-lights .xmas-leaf {
+  fill: #15803d;
+  stroke: #22c55e;
+  stroke-width: 0.45;
+}
+
+.title-xmas-lights .xmas-berry {
+  fill: #ef4444;
+  filter: drop-shadow(0 0 3px rgba(239, 68, 68, 0.75));
+}
+
+.title-xmas-lights .xmas-berry-shine {
+  fill: rgba(255, 255, 255, 0.75);
 }
 
 .title-xmas-lights .xmas-cap {
-  fill: #2f3b35;
+  fill: #24332a;
+}
+
+.title-xmas-lights .xmas-core {
+  fill: rgba(255, 255, 255, 0.9);
+}
+
+.title-xmas-lights .xmas-halo {
+  filter: blur(4.5px);
+  opacity: 0.5;
+  animation: xmas-halo-pulse 2.3s ease-in-out infinite;
+  animation-delay: var(--twinkle-delay, 0s);
 }
 
 .title-xmas-lights .xmas-glass {
-  animation: xmas-twinkle 3.2s ease-in-out infinite;
+  animation: xmas-twinkle 2.3s ease-in-out infinite;
+  animation-delay: var(--twinkle-delay, 0s);
 }
 
-.title-xmas-lights .b1 .xmas-glass { fill: #ffd166; filter: drop-shadow(0 0 5px rgba(255, 209, 102, 0.9)); animation-delay: 0s; }
-.title-xmas-lights .b2 .xmas-glass { fill: #f87171; filter: drop-shadow(0 0 5px rgba(248, 113, 113, 0.85)); animation-delay: 0.45s; }
-.title-xmas-lights .b3 .xmas-glass { fill: #4ade80; filter: drop-shadow(0 0 5px rgba(74, 222, 128, 0.8)); animation-delay: 0.9s; }
-.title-xmas-lights .b4 .xmas-glass { fill: #7dd3fc; filter: drop-shadow(0 0 5px rgba(125, 211, 252, 0.85)); animation-delay: 1.35s; }
-.title-xmas-lights .b5 .xmas-glass { fill: #fb923c; filter: drop-shadow(0 0 5px rgba(251, 146, 60, 0.85)); animation-delay: 1.8s; }
-.title-xmas-lights .b6 .xmas-glass { fill: #f87171; filter: drop-shadow(0 0 5px rgba(248, 113, 113, 0.85)); animation-delay: 2.25s; }
-.title-xmas-lights .b7 .xmas-glass { fill: #ffd166; filter: drop-shadow(0 0 5px rgba(255, 209, 102, 0.9)); animation-delay: 0.7s; }
-.title-xmas-lights .b8 .xmas-glass { fill: #4ade80; filter: drop-shadow(0 0 5px rgba(74, 222, 128, 0.8)); animation-delay: 1.55s; }
+.title-xmas-lights .xmas-g-b .xmas-halo,
+.title-xmas-lights .xmas-g-b .xmas-glass {
+  animation-duration: 2.85s;
+}
+
+.title-xmas-lights .xmas-c-gold .xmas-glass,
+.title-xmas-lights .xmas-c-gold .xmas-halo { fill: #ffbe3b; }
+.title-xmas-lights .xmas-c-gold .xmas-glass { filter: drop-shadow(0 0 6px rgba(255, 190, 59, 0.98)); }
+
+.title-xmas-lights .xmas-c-red .xmas-glass,
+.title-xmas-lights .xmas-c-red .xmas-halo { fill: #ff4d5a; }
+.title-xmas-lights .xmas-c-red .xmas-glass { filter: drop-shadow(0 0 6px rgba(255, 77, 90, 0.98)); }
+
+.title-xmas-lights .xmas-c-green .xmas-glass,
+.title-xmas-lights .xmas-c-green .xmas-halo { fill: #2ee68a; }
+.title-xmas-lights .xmas-c-green .xmas-glass { filter: drop-shadow(0 0 6px rgba(46, 230, 138, 0.95)); }
+
+.title-xmas-lights .xmas-c-blue .xmas-glass,
+.title-xmas-lights .xmas-c-blue .xmas-halo { fill: #38bdf8; }
+.title-xmas-lights .xmas-c-blue .xmas-glass { filter: drop-shadow(0 0 6px rgba(56, 189, 248, 0.98)); }
+
+.title-xmas-lights .xmas-c-amber .xmas-glass,
+.title-xmas-lights .xmas-c-amber .xmas-halo { fill: #ff8c32; }
+.title-xmas-lights .xmas-c-amber .xmas-glass { filter: drop-shadow(0 0 6px rgba(255, 140, 50, 0.98)); }
+
+.title-xmas-lights .xmas-c-pink .xmas-glass,
+.title-xmas-lights .xmas-c-pink .xmas-halo { fill: #f472b6; }
+.title-xmas-lights .xmas-c-pink .xmas-glass { filter: drop-shadow(0 0 6px rgba(244, 114, 182, 0.95)); }
+
+.title-xmas-sparkles {
+  position: absolute;
+  inset: -4px -12px -4px -10px;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.title-xmas-sparkles .xmas-star {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  background: #fff5cc;
+  clip-path: polygon(50% 0%, 60% 38%, 100% 50%, 60% 62%, 50% 100%, 40% 62%, 0% 50%, 40% 38%);
+  filter: drop-shadow(0 0 5px rgba(255, 224, 130, 0.95));
+  animation: xmas-star-twinkle 2.6s ease-in-out infinite;
+}
+
+.title-xmas-sparkles .s1 { left: -2px; bottom: 5px; animation-delay: 0.1s; }
+.title-xmas-sparkles .s2 { right: -3px; bottom: 6px; width: 8px; height: 8px; animation-delay: 1.2s; }
+.title-xmas-sparkles .s3 { left: 32%; bottom: -3px; width: 6px; height: 6px; animation-delay: 0.7s; }
+.title-xmas-sparkles .s4 { right: 22%; bottom: -2px; width: 7px; height: 7px; animation-delay: 1.9s; }
+
+@keyframes xmas-title-shimmer {
+  0%, 100% { background-position: 0% center; }
+  50% { background-position: 100% center; }
+}
 
 @keyframes xmas-twinkle {
-  0%, 100% { opacity: 0.55; }
+  0%, 100% { opacity: 0.5; }
   50% { opacity: 1; }
 }
 
+@keyframes xmas-halo-pulse {
+  0%, 100% { opacity: 0.18; }
+  50% { opacity: 0.68; }
+}
+
+@keyframes xmas-star-twinkle {
+  0%, 100% { opacity: 0.15; transform: scale(0.6) rotate(0deg); }
+  50% { opacity: 1; transform: scale(1.2) rotate(24deg); }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .title-xmas-lights .xmas-glass {
+  .site-title.has-xmas-lights a,
+  .title-xmas-lights .xmas-glass,
+  .title-xmas-lights .xmas-halo,
+  .title-xmas-sparkles .xmas-star {
     animation: none;
     opacity: 0.9;
   }

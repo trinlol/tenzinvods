@@ -515,22 +515,80 @@
     if (!titleEl || titleEl.querySelector('.title-xmas-lights')) return;
     titleEl.classList.add('has-xmas-lights');
 
+    // Generate dense miniature pine needles along the curved garland path
+    const needleSegments = [];
+    for (let x = 6; x <= 254; x += 7) {
+      const t = x / 260;
+      const baseY = 12 + Math.sin(t * Math.PI * 4) * 3.2;
+      const tilt = (x % 14 === 0 ? -1 : 1);
+      needleSegments.push(
+        `<line class="xmas-needle n1" x1="${x}" y1="${baseY.toFixed(1)}" x2="${(x - 4.5).toFixed(1)}" y2="${(baseY - 4.2 * tilt).toFixed(1)}" />`,
+        `<line class="xmas-needle n2" x1="${x}" y1="${baseY.toFixed(1)}" x2="${(x + 4.2).toFixed(1)}" y2="${(baseY + 3.8 * tilt).toFixed(1)}" />`
+      );
+    }
+
+    // Holly berry clusters nestled into the garland peaks
+    const hollyClusters = [
+      { x: 64, y: 12.5 },
+      { x: 196, y: 12.5 },
+    ]
+      .map(
+        (h) =>
+          `<g class="xmas-holly">` +
+          `<ellipse class="xmas-leaf" cx="${h.x - 5.2}" cy="${h.y - 1.2}" rx="4.5" ry="2.1" transform="rotate(-24 ${h.x - 5.2} ${h.y - 1.2})" />` +
+          `<ellipse class="xmas-leaf" cx="${h.x + 5.2}" cy="${h.y - 1.2}" rx="4.5" ry="2.1" transform="rotate(24 ${h.x + 5.2} ${h.y - 1.2})" />` +
+          `<circle class="xmas-berry" cx="${h.x}" cy="${h.y - 1.6}" r="1.8" />` +
+          `<circle class="xmas-berry" cx="${h.x - 2.1}" cy="${h.y + 0.9}" r="1.7" />` +
+          `<circle class="xmas-berry" cx="${h.x + 2.1}" cy="${h.y + 0.9}" r="1.7" />` +
+          `<circle class="xmas-berry-shine" cx="${h.x - 0.5}" cy="${h.y - 2.2}" r="0.55" />` +
+          '</g>'
+      )
+      .join('');
+
+    // Glowing glass bulbs with sockets, white-hot filaments & pulsing bokeh halos
+    const bulbs = [
+      { x: 12,  y: 14.5, c: 'gold',  g: 'a', d: '0s' },
+      { x: 38,  y: 11.5, c: 'red',   g: 'b', d: '0.35s' },
+      { x: 88,  y: 11.0, c: 'blue',  g: 'a', d: '0.7s' },
+      { x: 116, y: 15.0, c: 'amber', g: 'b', d: '1.05s' },
+      { x: 144, y: 11.0, c: 'red',   g: 'a', d: '0.2s' },
+      { x: 170, y: 14.8, c: 'gold',  g: 'b', d: '0.55s' },
+      { x: 222, y: 14.6, c: 'green', g: 'a', d: '0.9s' },
+      { x: 248, y: 12.2, c: 'pink',  g: 'b', d: '1.25s' },
+    ];
+
+    const bulbMarkup = bulbs
+      .map(
+        (b) =>
+          `<g class="xmas-bulb xmas-c-${b.c} xmas-g-${b.g}" style="--twinkle-delay:${b.d}">` +
+          `<circle class="xmas-halo" cx="${b.x}" cy="${b.y + 4.5}" r="11.5" />` +
+          `<rect class="xmas-cap" x="${b.x - 1.7}" y="${b.y - 1.4}" width="3.4" height="2.7" rx="0.8" />` +
+          `<ellipse class="xmas-glass" cx="${b.x}" cy="${b.y + 4.5}" rx="3.2" ry="4.7" />` +
+          `<ellipse class="xmas-core" cx="${b.x - 0.6}" cy="${b.y + 3.5}" rx="1.15" ry="1.9" />` +
+          '</g>'
+      )
+      .join('');
+
     const wrap = document.createElement('span');
     wrap.className = 'title-xmas-lights';
     wrap.setAttribute('aria-hidden', 'true');
     wrap.innerHTML =
-      '<svg viewBox="0 0 240 22" preserveAspectRatio="none" focusable="false">' +
-      '<path class="xmas-wire" d="M2 5 Q 32 14, 62 5 T 122 6 T 182 6 T 238 5" fill="none" />' +
-      '<g class="xmas-bulb b1"><rect class="xmas-cap" x="15.5" y="6.8" width="3" height="2" rx="0.6" /><ellipse class="xmas-glass" cx="17" cy="11.2" rx="2.3" ry="3.2" /></g>' +
-      '<g class="xmas-bulb b2"><rect class="xmas-cap" x="44.5" y="8.6" width="3" height="2" rx="0.6" /><ellipse class="xmas-glass" cx="46" cy="13.0" rx="2.3" ry="3.2" /></g>' +
-      '<g class="xmas-bulb b3"><rect class="xmas-cap" x="76.5" y="5.5" width="3" height="2" rx="0.6" /><ellipse class="xmas-glass" cx="78" cy="9.9" rx="2.3" ry="3.2" /></g>' +
-      '<g class="xmas-bulb b4"><rect class="xmas-cap" x="108.5" y="8.4" width="3" height="2" rx="0.6" /><ellipse class="xmas-glass" cx="110" cy="12.8" rx="2.3" ry="3.2" /></g>' +
-      '<g class="xmas-bulb b5"><rect class="xmas-cap" x="140.5" y="5.6" width="3" height="2" rx="0.6" /><ellipse class="xmas-glass" cx="142" cy="10.0" rx="2.3" ry="3.2" /></g>' +
-      '<g class="xmas-bulb b6"><rect class="xmas-cap" x="172.5" y="8.2" width="3" height="2" rx="0.6" /><ellipse class="xmas-glass" cx="174" cy="12.6" rx="2.3" ry="3.2" /></g>' +
-      '<g class="xmas-bulb b7"><rect class="xmas-cap" x="202.5" y="5.6" width="3" height="2" rx="0.6" /><ellipse class="xmas-glass" cx="204" cy="10.0" rx="2.3" ry="3.2" /></g>' +
-      '<g class="xmas-bulb b8"><rect class="xmas-cap" x="225.5" y="6.8" width="3" height="2" rx="0.6" /><ellipse class="xmas-glass" cx="227" cy="11.2" rx="2.3" ry="3.2" /></g>' +
+      '<svg viewBox="0 0 260 32" preserveAspectRatio="none" focusable="false">' +
+      '<path class="xmas-garland-back" d="M0 14 Q 32 5, 65 13 T 130 12 T 195 13 T 260 13" fill="none" />' +
+      `<g class="xmas-needles">${needleSegments.join('')}</g>` +
+      '<path class="xmas-wire" d="M0 14 Q 32 5, 65 13 T 130 12 T 195 13 T 260 13" fill="none" />' +
+      hollyClusters +
+      bulbMarkup +
       '</svg>';
     titleEl.appendChild(wrap);
+
+    // Subtle twinkling golden stars around the title
+    const sparkles = document.createElement('span');
+    sparkles.className = 'title-xmas-sparkles';
+    sparkles.setAttribute('aria-hidden', 'true');
+    sparkles.innerHTML =
+      '<i class="xmas-star s1"></i><i class="xmas-star s2"></i><i class="xmas-star s3"></i><i class="xmas-star s4"></i>';
+    titleEl.appendChild(sparkles);
   }
 
   function init() {
