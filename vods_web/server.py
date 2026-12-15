@@ -157,19 +157,15 @@ def validate_twitch_oauth_token(
 ) -> dict[str, str] | None:
     """Validate a Twitch user OAuth token via id.twitch.tv/oauth2/validate."""
     clean = (token or "").strip()
-    if not clean:
+    if not clean or len(clean) > 256:
         return None
     cache_key = hashlib.sha256(clean.encode("utf-8")).hexdigest()
     now = time.monotonic()
     with _TWITCH_TOKEN_CACHE_LOCK:
         cached = _TWITCH_TOKEN_CACHE.get(cache_key)
-        if cached is not None and (now - cached[0]) < _TWITCH_TOKEN_CACHE_TTL_SEC:
+        if cached is not None and now < cached[0]:
             info = cached[1]
-            if (
-                expected_client_id
-                and info.get("client_id")
-                and info["client_id"] != expected_client_id
-            ):
+            if expected_client_id and info.get("client_id") != expected_client_id:
                 return None
             return info
 
@@ -190,16 +186,21 @@ def validate_twitch_oauth_token(
     login = str((payload or {}).get("login") or "").strip().lower()
     user_id = str((payload or {}).get("user_id") or "").strip()
     client_id = str((payload or {}).get("client_id") or "").strip()
-    if not login:
+    try:
+        expires_in = int((payload or {}).get("expires_in") or 0)
+    except (TypeError, ValueError):
+        expires_in = 0
+    if not login or not client_id or expires_in <= 0:
         return None
     if expected_client_id and client_id != expected_client_id:
         return None
 
     result = {"login": login, "user_id": user_id, "client_id": client_id}
+    ttl = min(_TWITCH_TOKEN_CACHE_TTL_SEC, float(expires_in))
     with _TWITCH_TOKEN_CACHE_LOCK:
         if len(_TWITCH_TOKEN_CACHE) > 256:
             _TWITCH_TOKEN_CACHE.clear()
-        _TWITCH_TOKEN_CACHE[cache_key] = (now, result)
+        _TWITCH_TOKEN_CACHE[cache_key] = (now + ttl, result)
     return result
 
 
@@ -468,11 +469,70 @@ def create_app(
     flask_app.config["VODS_SETTINGS"] = cfg
     flask_app.config["VODS_STORE"] = catalog_store
 
+    _auth_fail_lock = threading.Lock()
+    _auth_fail_log: dict[str, list[float]] = {}
+    _AUTH_FAIL_WINDOW_SEC = 300.0
+    _AUTH_FAIL_MAX_ATTEMPTS = 20
+
+    def _client_ip() -> str:
+        return (
+            request.headers.get("CF-Connecting-IP")
+            or request.remote_addr
+            or "unknown"
+        ).strip()
+
+    def _is_auth_rate_limited() -> bool:
+        ip = _client_ip()
+        now = time.monotonic()
+        with _auth_fail_lock:
+            stamps = [
+                t for t in _auth_fail_log.get(ip, [])
+                if (now - t) < _AUTH_FAIL_WINDOW_SEC
+            ]
+            if stamps:
+                _auth_fail_log[ip] = stamps
+            else:
+                _auth_fail_log.pop(ip, None)
+            return len(stamps) >= _AUTH_FAIL_MAX_ATTEMPTS
+
+    def _record_auth_failure() -> None:
+        ip = _client_ip()
+        now = time.monotonic()
+        with _auth_fail_lock:
+            if len(_auth_fail_log) > 1024:
+                _auth_fail_log.clear()
+            stamps = [
+                t for t in _auth_fail_log.get(ip, [])
+                if (now - t) < _AUTH_FAIL_WINDOW_SEC
+            ]
+            stamps.append(now)
+            _auth_fail_log[ip] = stamps
+
+    def _is_same_origin_request() -> bool:
+        """If browser sends an Origin header on a mutating admin call, verify host matches."""
+        origin = (request.headers.get("Origin") or "").strip()
+        if not origin:
+            return True
+        try:
+            from urllib.parse import urlparse
+
+            parsed = urlparse(origin)
+            origin_host = (parsed.netloc or "").lower()
+            req_host = (request.host or "").lower()
+            return bool(origin_host and origin_host == req_host)
+        except Exception:
+            return False
+
     def require_admin(fn: Callable[..., Any]) -> Callable[..., Any]:
         @wraps(fn)
         def wrapper(*args: Any, **kwargs: Any) -> Any:
+            if _is_auth_rate_limited():
+                return jsonify({"ok": False, "error": "rate_limited"}), 429
+            if request.method in ("POST", "PUT", "PATCH", "DELETE") and not _is_same_origin_request():
+                return jsonify({"ok": False, "error": "cross_origin_forbidden"}), 403
             auth_header = request.headers.get("Authorization")
             if not _is_valid_bearer(auth_header, cfg.admin_token):
+                _record_auth_failure()
                 return jsonify({"ok": False, "error": "unauthorized"}), 401
             return fn(*args, **kwargs)
 
@@ -482,6 +542,14 @@ def create_app(
     def _security_headers(resp: Response) -> Response:
         resp.headers.setdefault("X-Content-Type-Options", "nosniff")
         resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+        resp.headers.setdefault(
+            "Permissions-Policy",
+            "camera=(), microphone=(), geolocation=(), payment=()",
+        )
+        resp.headers.setdefault(
+            "Cross-Origin-Opener-Policy", "same-origin-allow-popups"
+        )
         return resp
 
     # ------------------------------------------------------------------
@@ -526,57 +594,70 @@ def create_app(
 
     @flask_app.get("/auth/twitch/callback")
     def twitch_auth_callback() -> Response:
-        html = """<!DOCTYPE html>
+        expected_cid = (os.environ.get("TWITCH_CLIENT_ID") or "").strip()
+        expected_cid_json = json.dumps(expected_cid)
+        html = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Signing in with Twitch…</title>
+  <title>Signing in with Twitch...</title>
   <style>
-    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #18191c; color: #f1f3f5; font-family: system-ui, sans-serif; }
-    p { font-size: 0.95rem; color: #b8bec8; }
+    body {{ margin: 0; min-height: 100vh; display: grid; place-items: center; background: #18191c; color: #f1f3f5; font-family: system-ui, sans-serif; }}
+    p {{ font-size: 0.95rem; color: #b8bec8; }}
   </style>
 </head>
 <body>
-  <p id="status">Completing Twitch sign-in…</p>
+  <p id="status">Completing Twitch sign-in...</p>
   <script>
-  (async function () {
+  (async function () {{
     const statusEl = document.getElementById('status');
-    try {
+    const expectedClientId = {expected_cid_json};
+    const safeReturn = (raw) => (raw === '/faq/edit' || raw === '/faq') ? raw : '/';
+    const returnTo = safeReturn(sessionStorage.getItem('twitch_oauth_return') || '/');
+    sessionStorage.removeItem('twitch_oauth_return');
+    try {{
       const hash = new URLSearchParams(window.location.hash.replace(/^#/, ''));
-      const token = hash.get('access_token') || '';
-      const state = hash.get('state') || '';
-      const expected = sessionStorage.getItem('twitch_oauth_state') || '';
+      try {{ history.replaceState(null, '', '/auth/twitch/callback'); }} catch (_) {{}}
+      const token = (hash.get('access_token') || '').trim();
+      const state = (hash.get('state') || '').trim();
+      const expected = (sessionStorage.getItem('twitch_oauth_state') || '').trim();
       sessionStorage.removeItem('twitch_oauth_state');
 
-      if (!token || (expected && state !== expected)) {
-        statusEl.textContent = 'Sign-in cancelled or invalid state. Redirecting…';
-        setTimeout(() => { window.location.replace('/'); }, 1000);
+      if (!token || !expected || !state || state !== expected || !expectedClientId) {{
+        statusEl.textContent = 'Sign-in cancelled or invalid state. Redirecting...';
+        setTimeout(() => {{ window.location.replace(returnTo); }}, 1000);
         return;
-      }
+      }}
 
-      const resp = await fetch('https://id.twitch.tv/oauth2/validate', {
-        headers: { Authorization: 'OAuth ' + token }
-      });
+      const resp = await fetch('https://id.twitch.tv/oauth2/validate', {{
+        headers: {{ Authorization: 'OAuth ' + token }}
+      }});
       if (!resp.ok) throw new Error('Token validation failed');
       const info = await resp.json();
-      if (!info || !info.login) throw new Error('Missing Twitch username');
+      if (!info || !info.login || info.client_id !== expectedClientId) {{
+        throw new Error('Invalid Twitch token');
+      }}
 
-      localStorage.setItem('vods_twitch_auth', JSON.stringify({
+      localStorage.setItem('vods_twitch_auth', JSON.stringify({{
         token: token,
         login: String(info.login).toLowerCase(),
         expiresAt: Date.now() + (Number(info.expires_in || 3600) * 1000)
-      }));
-      window.location.replace('/');
-    } catch (err) {
-      statusEl.textContent = 'Twitch sign-in failed. Redirecting…';
-      setTimeout(() => { window.location.replace('/'); }, 1200);
-    }
-  })();
+      }}));
+      window.location.replace(returnTo);
+    }} catch (err) {{
+      statusEl.textContent = 'Twitch sign-in failed. Redirecting...';
+      setTimeout(() => {{ window.location.replace(returnTo); }}, 1200);
+    }}
+  }})();
   </script>
 </body>
 </html>"""
         resp = Response(html, mimetype="text/html")
         resp.headers["Cache-Control"] = "no-store"
+        resp.headers["Content-Security-Policy"] = (
+            "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
+            "connect-src https://id.twitch.tv; base-uri 'none'; frame-ancestors 'none'"
+        )
         return resp
 
     @flask_app.get("/privacy-policy")
@@ -1133,33 +1214,38 @@ def create_app(
     # Operator Endpoints (Bearer Token Protected)
     # ------------------------------------------------------------------
 
-    def _resolve_admin_identity() -> tuple[bool, bool, str]:
-        """Return (authenticated, is_admin, login) from Bearer token (ADMIN_TOKEN or Twitch OAuth)."""
+    def _resolve_admin_identity() -> tuple[bool, bool, str, str]:
+        """Return (authenticated, is_admin, login, auth_method) from Bearer token."""
         auth_header = request.headers.get("Authorization")
         if _is_valid_bearer(auth_header, cfg.admin_token):
-            return True, True, "operator"
+            return True, True, "operator", "admin_token"
         bearer = _extract_bearer_token(auth_header)
         if not bearer:
-            return False, False, ""
+            return False, False, "", ""
         expected_cid = (os.environ.get("TWITCH_CLIENT_ID") or "").strip()
+        # Fail closed: never accept Twitch OAuth tokens if TWITCH_CLIENT_ID is not configured
+        if not expected_cid:
+            return False, False, "", ""
         info = validate_twitch_oauth_token(bearer, expected_client_id=expected_cid)
         if not info:
-            return False, False, ""
+            return False, False, "", ""
         allowed_admins = frozenset(u.lower() for u in cfg.admin_twitch_users)
         login = info["login"]
-        return True, (login in allowed_admins), login
+        return True, (login in allowed_admins), login, "twitch"
 
-    def _can_edit_faq(authenticated: bool, login: str) -> bool:
+    def _can_edit_faq(authenticated: bool, login: str, auth_method: str) -> bool:
         if not authenticated:
             return False
-        if login == "operator":
+        if auth_method == "admin_token":
             return True
-        return login.lower() in _faq_editor_users()
+        return auth_method == "twitch" and login.lower() in _faq_editor_users()
 
     @flask_app.get("/api/admin/me")
     def admin_me() -> Response:
-        authenticated, is_admin, login = _resolve_admin_identity()
-        can_edit_faq = _can_edit_faq(authenticated, login)
+        if _is_auth_rate_limited():
+            return jsonify({"ok": False, "error": "rate_limited"}), 429
+        authenticated, is_admin, login, auth_method = _resolve_admin_identity()
+        can_edit_faq = _can_edit_faq(authenticated, login, auth_method)
         resp = jsonify(
             {
                 "ok": True,
@@ -1174,16 +1260,28 @@ def create_app(
 
     @flask_app.route("/api/admin/faq", methods=["PUT", "POST"])
     def admin_update_faq() -> tuple[Response, int] | Response:
-        authenticated, _, login = _resolve_admin_identity()
+        if _is_auth_rate_limited():
+            return jsonify({"ok": False, "error": "rate_limited"}), 429
+        if not _is_same_origin_request():
+            return jsonify({"ok": False, "error": "cross_origin_forbidden"}), 403
+        authenticated, _, login, auth_method = _resolve_admin_identity()
         if not authenticated:
+            _record_auth_failure()
             return jsonify({"ok": False, "error": "unauthorized"}), 401
-        if not _can_edit_faq(authenticated, login):
+        if not _can_edit_faq(authenticated, login, auth_method):
+            _record_auth_failure()
             return jsonify({"ok": False, "error": "forbidden"}), 403
 
         body = request.get_json(silent=True) or {}
         if body.get("reset") is True:
             items = [dict(item) for item in _DEFAULT_FAQ_ITEMS]
             updated_at, saved = _save_faq_data(items)
+            flask_app.logger.warning(
+                "AUDIT faq_reset actor=%s method=%s ip=%s",
+                login,
+                auth_method,
+                _client_ip(),
+            )
             resp = jsonify(
                 {"ok": True, "updated_at": updated_at, "items": saved, "reset": True}
             )
@@ -1225,6 +1323,13 @@ def create_app(
             clean_items.append({"question": q, "answer": a})
 
         updated_at, saved = _save_faq_data(clean_items)
+        flask_app.logger.warning(
+            "AUDIT faq_update actor=%s method=%s sections=%d ip=%s",
+            login,
+            auth_method,
+            len(saved),
+            _client_ip(),
+        )
         resp = jsonify({"ok": True, "updated_at": updated_at, "items": saved})
         resp.headers["Cache-Control"] = "no-store"
         return resp
@@ -1232,11 +1337,24 @@ def create_app(
     @flask_app.route("/api/admin/vods/<vod_id>", methods=["DELETE"])
     @flask_app.route("/api/admin/vods/<vod_id>/delete", methods=["POST"])
     def admin_delete_vod(vod_id: str) -> tuple[Response, int] | Response:
-        authenticated, is_admin, admin_login = _resolve_admin_identity()
+        if _is_auth_rate_limited():
+            return jsonify({"ok": False, "error": "rate_limited"}), 429
+        if not _is_same_origin_request():
+            return jsonify({"ok": False, "error": "cross_origin_forbidden"}), 403
+        authenticated, is_admin, admin_login, auth_method = _resolve_admin_identity()
         if not authenticated:
+            _record_auth_failure()
             return jsonify({"ok": False, "error": "unauthorized"}), 401
         if not is_admin:
+            _record_auth_failure()
             return jsonify({"ok": False, "error": "forbidden"}), 403
+        flask_app.logger.warning(
+            "AUDIT vod_delete_start vod_id=%s actor=%s method=%s ip=%s",
+            vod_id,
+            admin_login,
+            auth_method,
+            _client_ip(),
+        )
 
         if not _SAFE_VOD_ID_RE.match(vod_id):
             return jsonify({"ok": False, "error": "invalid_vod_id"}), 400

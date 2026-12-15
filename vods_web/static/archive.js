@@ -3324,13 +3324,18 @@
     twitchLoginBtn.addEventListener('click', () => {
       const clientId = ((el.body && el.body.dataset && el.body.dataset.twitchClientId) || '').trim();
       if (!clientId) return;
-      const stateVal = Math.random().toString(36).slice(2) + Date.now().toString(36);
-      try { sessionStorage.setItem('twitch_oauth_state', stateVal); } catch (_) {}
+      const bytes = new Uint8Array(16);
+      window.crypto.getRandomValues(bytes);
+      const stateVal = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+      try {
+        sessionStorage.setItem('twitch_oauth_state', stateVal);
+        sessionStorage.setItem('twitch_oauth_return', '/');
+      } catch (_) {}
       const redirectUri = `${window.location.origin}/auth/twitch/callback`;
       const url =
         `https://id.twitch.tv/oauth2/authorize?client_id=${encodeURIComponent(clientId)}` +
         `&redirect_uri=${encodeURIComponent(redirectUri)}` +
-        `&response_type=token&scope=chat%3Aread+chat%3Aedit&state=${encodeURIComponent(stateVal)}`;
+        `&response_type=token&state=${encodeURIComponent(stateVal)}`;
       window.location.href = url;
     });
   }

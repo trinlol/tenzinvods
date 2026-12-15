@@ -550,6 +550,7 @@ def test_twitch_admin_delete_permissions(web_env, monkeypatch):
     import vods_web.server as srv
 
     _, client, store, _ = web_env
+    monkeypatch.setenv("TWITCH_CLIENT_ID", "test-twitch-client-id")
 
     def fake_validate(token: str, expected_client_id: str = ""):
         mapping = {
@@ -670,6 +671,7 @@ def test_faq_editor_permissions_and_persistence(web_env, monkeypatch):
 
     _, client, _, _ = web_env
     monkeypatch.delenv("FAQ_EDITOR_USERS", raising=False)
+    monkeypatch.setenv("TWITCH_CLIENT_ID", "test-twitch-client-id")
 
     # Public /faq and /faq/edit render cleanly
     r_faq = client.get("/faq")
@@ -739,3 +741,94 @@ def test_faq_editor_permissions_and_persistence(web_env, monkeypatch):
     )
     assert r_reset.status_code == 200
     assert len(r_reset.get_json()["items"]) >= 5
+
+
+def test_admin_security_hardening(web_env, monkeypatch):
+    from vods_web import server as web_server
+
+    _, client, _, _ = web_env
+    monkeypatch.delenv("FAQ_EDITOR_USERS", raising=False)
+
+    # 1. Security headers present on pages
+    r_home = client.get("/")
+    assert r_home.headers.get("X-Frame-Options") == "SAMEORIGIN"
+    assert r_home.headers.get("X-Content-Type-Options") == "nosniff"
+
+    # 2. Fail closed when TWITCH_CLIENT_ID is unset
+    monkeypatch.delenv("TWITCH_CLIENT_ID", raising=False)
+    monkeypatch.setattr(
+        web_server,
+        "validate_twitch_oauth_token",
+        lambda tok, expected_client_id="": {
+            "login": "trindotwtf",
+            "user_id": "1",
+            "client_id": expected_client_id,
+        },
+    )
+    assert (
+        client.delete(
+            "/api/admin/vods/2953075682",
+            headers={"Authorization": "Bearer tok-trin"},
+        ).status_code
+        == 401
+    )
+
+    # 3. Twitch user literally named "operator" must NOT get operator/FAQ/delete rights
+    monkeypatch.setenv("TWITCH_CLIENT_ID", "real-client-id")
+    monkeypatch.setattr(
+        web_server,
+        "validate_twitch_oauth_token",
+        lambda tok, expected_client_id="": (
+            {"login": "operator", "user_id": "999", "client_id": expected_client_id}
+            if tok == "tok-operator-twitch"
+            else {"login": "trindotwtf", "user_id": "1", "client_id": expected_client_id}
+            if tok == "tok-trin"
+            else None
+        ),
+    )
+    r_op_me = client.get(
+        "/api/admin/me", headers={"Authorization": "Bearer tok-operator-twitch"}
+    )
+    assert r_op_me.status_code == 200
+    op_data = r_op_me.get_json()
+    assert op_data["authenticated"] is True
+    assert op_data["is_admin"] is False
+    assert op_data["can_edit_faq"] is False
+    assert (
+        client.put(
+            "/api/admin/faq",
+            headers={"Authorization": "Bearer tok-operator-twitch"},
+            json={"items": [{"question": "Pwn", "answer": "No"}]},
+        ).status_code
+        == 403
+    )
+    assert (
+        client.delete(
+            "/api/admin/vods/2953075682",
+            headers={"Authorization": "Bearer tok-operator-twitch"},
+        ).status_code
+        == 403
+    )
+
+    # 4. Cross-origin Origin header blocked on mutating admin endpoints even with valid token
+    assert (
+        client.delete(
+            "/api/admin/vods/2953075682",
+            headers={
+                "Authorization": "Bearer tok-trin",
+                "Origin": "https://evil.example.com",
+            },
+        ).status_code
+        == 403
+    )
+    assert (
+        client.put(
+            "/api/admin/faq",
+            headers={
+                "Authorization": "Bearer tok-trin",
+                "Origin": "https://evil.example.com",
+            },
+            json={"items": [{"question": "CSRF", "answer": "Blocked"}]},
+        ).status_code
+        == 403
+    )
