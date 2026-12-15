@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 import gzip
 import hashlib
 import hmac
@@ -27,6 +28,7 @@ from flask import (
     send_from_directory,
     stream_with_context,
 )
+from markupsafe import Markup, escape as html_escape
 
 from vods_common import CatalogStore, Settings
 from vods_common.progress import read_progress
@@ -37,6 +39,79 @@ _SAFE_THUMB_RE = re.compile(
 _SAFE_VOD_ID_RE = re.compile(r"^(?:live_)?[0-9]{1,32}$")
 _ALLOWED_MANUAL_STATES = frozenset({"ready", "private_pending"})
 _ALLOWED_PRIVACY_STATUSES = frozenset({"unlisted", "public", "private"})
+
+_FAQ_KV_KEY = "site_faq_json"
+_FAQ_DEFAULT_UPDATED_AT = "December 15, 2026"
+_DEFAULT_FAQ_ITEMS: tuple[dict[str, str], ...] = (
+    {
+        "question": "How long is each VOD stored for?",
+        "answer": "There is no retention plan in place. Therefore, each new VOD will be available for the foreseeable future.",
+    },
+    {
+        "question": "Why are YouTube uploads muted or missing parts of the stream?",
+        "answer": "This is out of my control. Each newly uploaded video automatically cuts out \"blocked\" content to avoid the video getting blocked entirely. This only refers to parts of the stream that are blocked globally on YouTube, not just claimed. It's usually only around 2-3 minutes and does not refer to claimed sections.",
+    },
+    {
+        "question": "Why can't I see any videos on the YouTube channel?",
+        "answer": "You can. You need to click on the channel playlists in order to view them. They are separated by month.",
+    },
+    {
+        "question": "Can I download part or the entire unmuted VOD?",
+        "answer": "Yes. You can download the video directly from this site using the Download button on the selected video card; speeds may vary. Or you can use software like [yt-dlp](https://github.com/yt-dlp/yt-dlp) to download the video or part of the video from YouTube. We're also working on a way to let you download portions of the video directly from this site.",
+    },
+    {
+        "question": "Info",
+        "answer": "Videos are hosted and shared via Cloudflare R2 & Backblaze B2. Served through Cloudflare CDN as part of the Cloudflare-Backblaze Bandwidth Alliance.\nIf you wish to replicate this, check out the GitHub repo - [github.com/trinlol/tenzinvods](https://github.com/trinlol/tenzinvods).",
+    },
+)
+
+_FAQ_LINK_RE = re.compile(
+    r"\[([^\]]{1,200})\]\(((?:https?://|mailto:)[^\s)]{1,500})\)|(?<!\()(https?://[^\s<>()\"']{1,500})"
+)
+
+
+def _format_faq_answer_html(text: str) -> Markup:
+    """Safely render FAQ answer text with clickable links and line breaks (XSS-safe)."""
+    raw = str(text or "")
+    out: list[str] = []
+    pos = 0
+    for match in _FAQ_LINK_RE.finditer(raw):
+        if match.start() > pos:
+            out.append(str(html_escape(raw[pos : match.start()])))
+        if match.group(1) is not None and match.group(2) is not None:
+            label = str(html_escape(match.group(1)))
+            href = str(html_escape(match.group(2)))
+            out.append(
+                f'<a href="{href}" target="_blank" rel="noopener noreferrer">{label}</a>'
+            )
+        else:
+            url = match.group(3) or ""
+            trailing = ""
+            while url and url[-1] in ".,;:!?)":
+                trailing = url[-1] + trailing
+                url = url[:-1]
+            safe_url = str(html_escape(url))
+            out.append(
+                f'<a href="{safe_url}" target="_blank" rel="noopener noreferrer">{safe_url}</a>'
+                f"{html_escape(trailing)}"
+            )
+        pos = match.end()
+    if pos < len(raw):
+        out.append(str(html_escape(raw[pos:])))
+    return Markup("".join(out).replace("\r\n", "\n").replace("\n", "<br>"))
+
+
+def _faq_editor_users() -> frozenset[str]:
+    """Return allowed Twitch usernames for editing the FAQ (defaults to trindotwtf)."""
+    raw = (os.environ.get("FAQ_EDITOR_USERS") or "").strip()
+    if not raw:
+        return frozenset({"trindotwtf"})
+    users = frozenset(
+        u.strip().lstrip("@").lower()
+        for u in raw.split(",")
+        if u.strip().lstrip("@")
+    )
+    return users or frozenset({"trindotwtf"})
 
 
 def _get_staging_free_bytes(staging_dir: Path) -> int | None:
@@ -526,8 +601,50 @@ def create_app(
             doc_type="terms",
         )
 
+    def _get_faq_data() -> tuple[str, list[dict[str, str]]]:
+        default_items = [dict(item) for item in _DEFAULT_FAQ_ITEMS]
+        raw = catalog_store.get_kv_state(_FAQ_KV_KEY)
+        if not raw:
+            return _FAQ_DEFAULT_UPDATED_AT, default_items
+        try:
+            parsed = json.loads(raw)
+        except (TypeError, ValueError):
+            return _FAQ_DEFAULT_UPDATED_AT, default_items
+        if not isinstance(parsed, dict):
+            return _FAQ_DEFAULT_UPDATED_AT, default_items
+        raw_items = parsed.get("items")
+        if not isinstance(raw_items, list) or not raw_items:
+            return _FAQ_DEFAULT_UPDATED_AT, default_items
+        clean_items: list[dict[str, str]] = []
+        for entry in raw_items:
+            if not isinstance(entry, dict):
+                continue
+            q = str(entry.get("question") or "").strip()
+            a = str(entry.get("answer") or "").strip()
+            if q and a:
+                clean_items.append({"question": q, "answer": a})
+        if not clean_items:
+            return _FAQ_DEFAULT_UPDATED_AT, default_items
+        updated_at = str(parsed.get("updated_at") or _FAQ_DEFAULT_UPDATED_AT).strip()
+        return updated_at, clean_items
+
+    def _save_faq_data(items: list[dict[str, str]]) -> tuple[str, list[dict[str, str]]]:
+        now = datetime.now(timezone.utc)
+        updated_at = f"{now.strftime('%B')} {now.day}, {now.year}"
+        payload = {"updated_at": updated_at, "items": items}
+        catalog_store.set_kv_state(_FAQ_KV_KEY, json.dumps(payload, ensure_ascii=False))
+        return updated_at, items
+
     @flask_app.get("/faq")
     def faq() -> str:
+        updated_at, items = _get_faq_data()
+        rendered_items = [
+            {
+                "question": it["question"],
+                "answer_html": _format_faq_answer_html(it["answer"]),
+            }
+            for it in items
+        ]
         return render_template(
             "legal.html",
             site_title=cfg.site_title,
@@ -536,7 +653,34 @@ def create_app(
             page_title="FAQ",
             doc_code="FAQ",
             doc_type="faq",
+            faq_items=rendered_items,
+            faq_updated_at=updated_at,
+            twitch_client_id=(os.environ.get("TWITCH_CLIENT_ID") or "").strip(),
+            asset_version=_asset_version(),
         )
+
+    @flask_app.get("/faq/edit")
+    def faq_edit() -> str:
+        updated_at, _ = _get_faq_data()
+        return render_template(
+            "legal.html",
+            site_title=cfg.site_title,
+            site_domain=cfg.site_domain,
+            twitch_channel=cfg.twitch_channel,
+            page_title="Edit FAQ",
+            doc_code="FAQ_EDIT",
+            doc_type="faq_edit",
+            faq_updated_at=updated_at,
+            twitch_client_id=(os.environ.get("TWITCH_CLIENT_ID") or "").strip(),
+            asset_version=_asset_version(),
+        )
+
+    @flask_app.get("/api/faq")
+    def api_faq() -> Response:
+        updated_at, items = _get_faq_data()
+        resp = jsonify({"ok": True, "updated_at": updated_at, "items": items})
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
 
     # ------------------------------------------------------------------
     # Public Read-Only API & Assets
@@ -1001,17 +1145,83 @@ def create_app(
         login = info["login"]
         return True, (login in allowed_admins), login
 
+    def _can_edit_faq(authenticated: bool, login: str) -> bool:
+        if not authenticated:
+            return False
+        if login == "operator":
+            return True
+        return login.lower() in _faq_editor_users()
+
     @flask_app.get("/api/admin/me")
     def admin_me() -> Response:
         authenticated, is_admin, login = _resolve_admin_identity()
+        can_edit_faq = _can_edit_faq(authenticated, login)
         resp = jsonify(
             {
                 "ok": True,
                 "authenticated": authenticated,
                 "is_admin": is_admin,
+                "can_edit_faq": can_edit_faq,
                 "login": login,
             }
         )
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    @flask_app.route("/api/admin/faq", methods=["PUT", "POST"])
+    def admin_update_faq() -> tuple[Response, int] | Response:
+        authenticated, _, login = _resolve_admin_identity()
+        if not authenticated:
+            return jsonify({"ok": False, "error": "unauthorized"}), 401
+        if not _can_edit_faq(authenticated, login):
+            return jsonify({"ok": False, "error": "forbidden"}), 403
+
+        body = request.get_json(silent=True) or {}
+        if body.get("reset") is True:
+            items = [dict(item) for item in _DEFAULT_FAQ_ITEMS]
+            updated_at, saved = _save_faq_data(items)
+            resp = jsonify(
+                {"ok": True, "updated_at": updated_at, "items": saved, "reset": True}
+            )
+            resp.headers["Cache-Control"] = "no-store"
+            return resp
+
+        raw_items = body.get("items")
+        if not isinstance(raw_items, list) or not raw_items:
+            return jsonify(
+                {"ok": False, "error": "invalid_items", "message": "Provide at least one FAQ section."}
+            ), 400
+        if len(raw_items) > 50:
+            return jsonify(
+                {"ok": False, "error": "too_many_items", "message": "Maximum 50 FAQ sections allowed."}
+            ), 400
+
+        clean_items: list[dict[str, str]] = []
+        for idx, entry in enumerate(raw_items):
+            if not isinstance(entry, dict):
+                return jsonify({"ok": False, "error": f"invalid_item_{idx}"}), 400
+            q = str(entry.get("question") or "").strip()
+            a = str(entry.get("answer") or "").strip()
+            if not q or not a:
+                return jsonify(
+                    {
+                        "ok": False,
+                        "error": "empty_fields",
+                        "message": f"Section #{idx + 1} needs both a heading and body text.",
+                    }
+                ), 400
+            if len(q) > 250 or len(a) > 5000:
+                return jsonify(
+                    {
+                        "ok": False,
+                        "error": "item_too_long",
+                        "message": f"Section #{idx + 1} exceeds maximum text length.",
+                    }
+                ), 400
+            clean_items.append({"question": q, "answer": a})
+
+        updated_at, saved = _save_faq_data(clean_items)
+        resp = jsonify({"ok": True, "updated_at": updated_at, "items": saved})
         resp.headers["Cache-Control"] = "no-store"
         return resp
 

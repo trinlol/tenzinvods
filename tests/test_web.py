@@ -662,3 +662,79 @@ def test_youtube_playlists_endpoint(web_env):
     assert [p["month"] for p in playlists] == ["2027-01", "2026-12"]
     assert playlists[1]["title"] == "December 2026"
     assert playlists[1]["url"] == "https://www.youtube.com/playlist?list=PL_DEC"
+
+
+def test_faq_editor_permissions_and_persistence(web_env, monkeypatch):
+    from vods_web import server as web_server
+
+    _, client, _, _ = web_env
+    monkeypatch.delenv("FAQ_EDITOR_USERS", raising=False)
+
+    # Public /faq and /faq/edit render cleanly
+    r_faq = client.get("/faq")
+    assert r_faq.status_code == 200
+    assert b"Cloudflare-Backblaze Bandwidth Alliance" in r_faq.data
+    assert b"https://github.com/trinlol/tenzinvods" in r_faq.data
+    assert client.get("/faq/edit").status_code == 200
+
+    # Unauthenticated PUT is rejected with 401
+    r_unauth = client.put("/api/admin/faq", json={"items": [{"question": "Q", "answer": "A"}]})
+    assert r_unauth.status_code == 401
+
+    # Mock Twitch OAuth token validation for different users
+    def fake_validate(token, expected_client_id=""):
+        mapping = {
+            "tok-trin": {"login": "trindotwtf", "user_id": "1", "client_id": expected_client_id},
+            "tok-other": {"login": "tenzinniznet", "user_id": "2", "client_id": expected_client_id},
+        }
+        return mapping.get(token)
+
+    monkeypatch.setattr(web_server, "validate_twitch_oauth_token", fake_validate)
+
+    # Non-editor Twitch user (even tenzinniznet) gets can_edit_faq=False and 403 on PUT
+    r_me_other = client.get("/api/admin/me", headers={"Authorization": "Bearer tok-other"})
+    assert r_me_other.status_code == 200
+    assert r_me_other.get_json()["can_edit_faq"] is False
+
+    r_forbid = client.put(
+        "/api/admin/faq",
+        headers={"Authorization": "Bearer tok-other"},
+        json={"items": [{"question": "Hacked", "answer": "No"}]},
+    )
+    assert r_forbid.status_code == 403
+
+    # TRINdotwtf gets can_edit_faq=True and can update FAQ with safe link rendering & XSS escaping
+    r_me_trin = client.get("/api/admin/me", headers={"Authorization": "Bearer tok-trin"})
+    assert r_me_trin.status_code == 200
+    assert r_me_trin.get_json()["can_edit_faq"] is True
+
+    r_save = client.put(
+        "/api/admin/faq",
+        headers={"Authorization": "Bearer tok-trin"},
+        json={
+            "items": [
+                {
+                    "question": "Custom Heading <script>alert(1)</script>",
+                    "answer": "Check [our repo](https://github.com/trinlol/tenzinvods) & <b>safe</b>\nSecond line",
+                }
+            ]
+        },
+    )
+    assert r_save.status_code == 200
+    assert r_save.get_json()["ok"] is True
+
+    r_faq_updated = client.get("/faq")
+    assert r_faq_updated.status_code == 200
+    assert b"<script>alert(1)</script>" not in r_faq_updated.data
+    assert b"&lt;script&gt;alert(1)&lt;/script&gt;" in r_faq_updated.data
+    assert b'<a href="https://github.com/trinlol/tenzinvods" target="_blank" rel="noopener noreferrer">our repo</a>' in r_faq_updated.data
+    assert b"<br>Second line" in r_faq_updated.data
+
+    # Reset restores defaults
+    r_reset = client.put(
+        "/api/admin/faq",
+        headers={"Authorization": "Bearer tok-trin"},
+        json={"reset": True},
+    )
+    assert r_reset.status_code == 200
+    assert len(r_reset.get_json()["items"]) >= 5

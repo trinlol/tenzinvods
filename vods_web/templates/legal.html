@@ -10,9 +10,9 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}">
   <link rel="apple-touch-icon" href="{{ url_for('static', filename='favicon.png') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='archive.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='archive.css') }}?v={{ asset_version or '1' }}">
 </head>
-<body>
+<body data-twitch-client-id="{{ twitch_client_id or '' }}">
   <header class="site-header" role="banner">
     <div class="container header-inner">
       <h1 class="site-title">
@@ -53,9 +53,20 @@
   </header>
 
   <main class="container main-shell">
-    <article class="legal-card">
-      <h1 class="legal-title">{{ page_title }}</h1>
-      <p class="legal-updated">Updated December 13, 2026</p>
+    <article class="legal-card{% if doc_type == 'faq_edit' %} legal-card--wide{% endif %}">
+      <div class="legal-head-row">
+        <div>
+          <h1 class="legal-title">{{ page_title }}</h1>
+          <p class="legal-updated" id="legal-updated-label">
+            Updated {% if doc_type in ('faq', 'faq_edit') %}{{ faq_updated_at or 'December 15, 2026' }}{% else %}December 13, 2026{% endif %}
+          </p>
+        </div>
+        {% if doc_type == 'faq' %}
+        <a id="faq-edit-link" class="btn-subtle faq-edit-trigger" href="/faq/edit" hidden>Edit FAQ</a>
+        {% elif doc_type == 'faq_edit' %}
+        <a class="btn-subtle faq-edit-trigger" href="/faq">View FAQ</a>
+        {% endif %}
+      </div>
 
       {% if doc_type == 'privacy' %}
       <p>
@@ -96,31 +107,44 @@
       </p>
 
       {% elif doc_type == 'faq' %}
-      <h2>How long is each VOD stored for?</h2>
-      <p>
-        There is no retention plan in place. Therefore, each new VOD will be available for the foreseeable future.
-      </p>
+      {% for item in faq_items %}
+      <h2>{{ item.question }}</h2>
+      <p>{{ item.answer_html }}</p>
+      {% endfor %}
 
-      <h2>Why are YouTube uploads muted or missing parts of the stream?</h2>
-      <p>
-        This is out of my control. Each newly uploaded video automatically cuts out "blocked" content to avoid the video getting blocked entirely. This only refers to parts of the stream that are blocked globally on YouTube, not just claimed. It's usually only around 2-3 minutes and does not refer to claimed sections.
-      </p>
+      {% elif doc_type == 'faq_edit' %}
+      <div id="faq-auth-gate" class="faq-auth-gate">
+        <p id="faq-auth-msg">Checking Twitch login...</p>
+        <div class="faq-auth-actions">
+          <button type="button" id="faq-twitch-login-btn" class="header-twitch-login" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4.265 3 3 6.236v13.223h4.502V21l2.531.85 2.392-2.391h3.658l4.923-4.924V3H4.265zm15.052 10.691-2.813 2.814h-4.502l-2.391 2.391v-2.391H5.813V4.688h13.504v9.003zm-2.812-5.767v4.923h-1.688V7.924h1.688zm-4.502 0v4.923h-1.688V7.924h1.688z"/></svg>
+            <span>Log in with Twitch</span>
+          </button>
+          <a class="btn-subtle" href="/faq">Back to FAQ</a>
+        </div>
+      </div>
 
-      <h2>Why can't I see any videos on the YouTube channel?</h2>
-      <p>
-        You can. You need to click on the channel playlists in order to view them. They are separated by month.
-      </p>
+      <div id="faq-editor-shell" class="faq-editor-shell" hidden>
+        <p class="faq-editor-hint">
+          Signed in as <strong id="faq-editor-user"></strong>. Use <code>[link text](https://example.com)</code> or paste a URL to add clickable links.
+        </p>
 
-      <h2>Can I download part or the entire unmuted VOD?</h2>
-      <p>
-        Yes. You can download the video directly from this site using the Download button on the selected video card; speeds may vary. Or you can use software like <a href="https://github.com/yt-dlp/yt-dlp" target="_blank" rel="noopener noreferrer">yt-dlp</a> to download the video or part of the video from YouTube. We're also working on a way to let you download portions of the video directly from this site.
-      </p>
+        <div id="faq-editor-list" class="faq-editor-list"></div>
 
-      <h2>Info</h2>
-      <p>
-        Videos are hosted and shared via Cloudflare R2 &amp; Backblaze B2. Served through Cloudflare CDN as part of the Cloudflare-Backblaze Bandwidth Alliance.<br>
-        If you wish to replicate this, check out the GitHub repo - <a href="https://github.com/trinlol/tenzinvods" target="_blank" rel="noopener noreferrer">github.com/trinlol/tenzinvods</a>.
-      </p>
+        <div class="faq-editor-toolbar">
+          <button type="button" id="faq-add-btn" class="btn-subtle">+ Add Section</button>
+          <div class="faq-editor-toolbar-right">
+            <button type="button" id="faq-reset-btn" class="btn-subtle">Reset Defaults</button>
+            <button type="button" id="faq-save-btn" class="faq-save-btn">Save Changes</button>
+          </div>
+        </div>
+        <p id="faq-editor-status" class="faq-editor-status" aria-live="polite"></p>
+
+        <section class="faq-preview-box" aria-label="Live preview">
+          <div class="faq-preview-label">Live Preview</div>
+          <div id="faq-preview-body" class="faq-preview-body"></div>
+        </section>
+      </div>
 
       {% else %}
       <p>
@@ -168,5 +192,324 @@
       </nav>
     </article>
   </main>
+
+  {% if doc_type == 'faq' %}
+  <script>
+  (async function () {
+    const editLink = document.getElementById('faq-edit-link');
+    if (!editLink) return;
+    try {
+      const raw = localStorage.getItem('vods_twitch_auth');
+      if (!raw) return;
+      const auth = JSON.parse(raw);
+      if (!auth || !auth.token) return;
+      const resp = await fetch('/api/admin/me', {
+        headers: { Accept: 'application/json', Authorization: 'Bearer ' + auth.token },
+        cache: 'no-store'
+      });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      if (data && data.can_edit_faq) {
+        editLink.hidden = false;
+      }
+    } catch (_) {}
+  })();
+  </script>
+  {% elif doc_type == 'faq_edit' %}
+  <script>
+  (function () {
+    const gate = document.getElementById('faq-auth-gate');
+    const authMsg = document.getElementById('faq-auth-msg');
+    const loginBtn = document.getElementById('faq-twitch-login-btn');
+    const shell = document.getElementById('faq-editor-shell');
+    const userLabel = document.getElementById('faq-editor-user');
+    const listEl = document.getElementById('faq-editor-list');
+    const addBtn = document.getElementById('faq-add-btn');
+    const resetBtn = document.getElementById('faq-reset-btn');
+    const saveBtn = document.getElementById('faq-save-btn');
+    const statusEl = document.getElementById('faq-editor-status');
+    const previewEl = document.getElementById('faq-preview-body');
+    const updatedEl = document.getElementById('legal-updated-label');
+    const clientId = (document.body.dataset.twitchClientId || '').trim();
+
+    let items = [];
+    let activeToken = '';
+
+    function getAuth() {
+      try {
+        const raw = localStorage.getItem('vods_twitch_auth');
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (!parsed || !parsed.token) return null;
+        if (parsed.expiresAt && Date.now() > parsed.expiresAt) {
+          localStorage.removeItem('vods_twitch_auth');
+          return null;
+        }
+        return parsed;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    function escapeHtml(s) {
+      return String(s || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function renderAnswerPreview(text) {
+      const re = /\[([^\]]{1,200})\]\(((?:https?:\/\/|mailto:)[^\s)]{1,500})\)|(?<!\()(https?:\/\/[^\s<>()"']{1,500})/g;
+      const raw = String(text || '');
+      let out = '';
+      let pos = 0;
+      let m;
+      while ((m = re.exec(raw)) !== null) {
+        if (m.index > pos) out += escapeHtml(raw.slice(pos, m.index));
+        if (m[1] !== undefined && m[2] !== undefined) {
+          out += `<a href="${escapeHtml(m[2])}" target="_blank" rel="noopener noreferrer">${escapeHtml(m[1])}</a>`;
+        } else {
+          let url = m[3] || '';
+          let trailing = '';
+          while (url && '.,;:!?)'.includes(url[url.length - 1])) {
+            trailing = url[url.length - 1] + trailing;
+            url = url.slice(0, -1);
+          }
+          out += `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(url)}</a>${escapeHtml(trailing)}`;
+        }
+        pos = m.index + m[0].length;
+      }
+      if (pos < raw.length) out += escapeHtml(raw.slice(pos));
+      return out.replace(/\r\n/g, '\n').replace(/\n/g, '<br>');
+    }
+
+    function setStatus(msg, kind) {
+      statusEl.textContent = msg || '';
+      statusEl.className = 'faq-editor-status' + (kind ? ' is-' + kind : '');
+    }
+
+    function renderPreview() {
+      if (!previewEl) return;
+      previewEl.innerHTML = items
+        .map((it) => `<h2>${escapeHtml(it.question || '(Untitled)')}</h2><p>${renderAnswerPreview(it.answer || '')}</p>`)
+        .join('');
+    }
+
+    function renderEditor() {
+      listEl.innerHTML = '';
+      items.forEach((item, idx) => {
+        const card = document.createElement('div');
+        card.className = 'faq-edit-item';
+        card.innerHTML = `
+          <div class="faq-edit-item-head">
+            <span class="faq-edit-index">Section ${idx + 1}</span>
+            <div class="faq-edit-item-actions">
+              <button type="button" class="btn-subtle faq-mini-btn" data-act="up" ${idx === 0 ? 'disabled' : ''} title="Move up">&uarr;</button>
+              <button type="button" class="btn-subtle faq-mini-btn" data-act="down" ${idx === items.length - 1 ? 'disabled' : ''} title="Move down">&darr;</button>
+              <button type="button" class="btn-subtle faq-mini-btn faq-mini-btn--danger" data-act="del" ${items.length <= 1 ? 'disabled' : ''} title="Delete section">Remove</button>
+            </div>
+          </div>
+          <label class="faq-edit-label">
+            <span>Heading</span>
+            <input type="text" class="faq-edit-input" maxlength="250" placeholder="Question or heading">
+          </label>
+          <label class="faq-edit-label">
+            <span>Body</span>
+            <textarea class="faq-edit-textarea" rows="3" maxlength="5000" placeholder="Answer text..."></textarea>
+          </label>
+        `;
+        const input = card.querySelector('.faq-edit-input');
+        const textarea = card.querySelector('.faq-edit-textarea');
+        input.value = item.question || '';
+        textarea.value = item.answer || '';
+
+        input.addEventListener('input', () => {
+          items[idx].question = input.value;
+          setStatus('');
+          renderPreview();
+        });
+        textarea.addEventListener('input', () => {
+          items[idx].answer = textarea.value;
+          setStatus('');
+          renderPreview();
+        });
+
+        card.querySelector('[data-act="up"]').addEventListener('click', () => {
+          if (idx <= 0) return;
+          [items[idx - 1], items[idx]] = [items[idx], items[idx - 1]];
+          renderEditor();
+        });
+        card.querySelector('[data-act="down"]').addEventListener('click', () => {
+          if (idx >= items.length - 1) return;
+          [items[idx + 1], items[idx]] = [items[idx], items[idx + 1]];
+          renderEditor();
+        });
+        card.querySelector('[data-act="del"]').addEventListener('click', () => {
+          if (items.length <= 1) return;
+          items.splice(idx, 1);
+          renderEditor();
+        });
+
+        listEl.appendChild(card);
+      });
+      renderPreview();
+    }
+
+    async function loadFaq() {
+      const resp = await fetch('/api/faq', { headers: { Accept: 'application/json' }, cache: 'no-store' });
+      if (!resp.ok) throw new Error('Failed to load FAQ');
+      const data = await resp.json();
+      items = Array.isArray(data.items) ? data.items.map((x) => ({ question: x.question || '', answer: x.answer || '' })) : [];
+      if (data.updated_at && updatedEl) {
+        updatedEl.textContent = 'Updated ' + data.updated_at;
+      }
+      renderEditor();
+    }
+
+    async function checkAccess() {
+      const auth = getAuth();
+      if (!auth || !auth.token) {
+        gate.hidden = false;
+        shell.hidden = true;
+        authMsg.textContent = 'Log in with your Twitch account to edit the FAQ.';
+        if (loginBtn && clientId) loginBtn.hidden = false;
+        return;
+      }
+      try {
+        const resp = await fetch('/api/admin/me', {
+          headers: { Accept: 'application/json', Authorization: 'Bearer ' + auth.token },
+          cache: 'no-store'
+        });
+        const data = resp.ok ? await resp.json() : null;
+        if (!data || !data.authenticated) {
+          gate.hidden = false;
+          shell.hidden = true;
+          authMsg.textContent = 'Your Twitch session expired. Log in again to edit the FAQ.';
+          if (loginBtn && clientId) loginBtn.hidden = false;
+          return;
+        }
+        if (!data.can_edit_faq) {
+          gate.hidden = false;
+          shell.hidden = true;
+          authMsg.textContent = `Signed in as ${data.login}. This account does not have permission to edit the FAQ.`;
+          if (loginBtn) loginBtn.hidden = true;
+          return;
+        }
+        activeToken = auth.token;
+        gate.hidden = true;
+        shell.hidden = false;
+        if (userLabel) userLabel.textContent = data.login;
+        await loadFaq();
+      } catch (err) {
+        gate.hidden = false;
+        shell.hidden = true;
+        authMsg.textContent = 'Could not verify Twitch login. Please refresh and try again.';
+      }
+    }
+
+    if (loginBtn && clientId) {
+      loginBtn.addEventListener('click', () => {
+        const stateVal = Math.random().toString(36).slice(2) + Date.now().toString(36);
+        try { localStorage.setItem('vods_twitch_oauth_state', stateVal); } catch (_) {}
+        const redirectUri = encodeURIComponent(window.location.origin + '/auth/twitch/callback');
+        const url =
+          `https://id.twitch.tv/oauth2/authorize?client_id=${encodeURIComponent(clientId)}` +
+          `&redirect_uri=${redirectUri}` +
+          `&response_type=token&scope=chat%3Aread+chat%3Aedit&state=${encodeURIComponent(stateVal)}`;
+        const popup = window.open(url, 'twitch_oauth', 'width=520,height=700,noopener=no');
+        if (!popup) window.location.href = url;
+      });
+    }
+
+    window.addEventListener('message', (ev) => {
+      if (ev.origin !== window.location.origin) return;
+      if (ev.data && ev.data.type === 'vods-twitch-auth') {
+        checkAccess();
+      }
+    });
+
+    addBtn.addEventListener('click', () => {
+      items.push({ question: '', answer: '' });
+      renderEditor();
+      const inputs = listEl.querySelectorAll('.faq-edit-input');
+      if (inputs.length) inputs[inputs.length - 1].focus();
+    });
+
+    saveBtn.addEventListener('click', async () => {
+      const cleaned = items.map((it) => ({
+        question: String(it.question || '').trim(),
+        answer: String(it.answer || '').trim()
+      }));
+      if (!cleaned.length || cleaned.some((it) => !it.question || !it.answer)) {
+        setStatus('Every section needs both a heading and body text.', 'error');
+        return;
+      }
+      saveBtn.disabled = true;
+      setStatus('Saving...');
+      try {
+        const resp = await fetch('/api/admin/faq', {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            Authorization: 'Bearer ' + activeToken
+          },
+          body: JSON.stringify({ items: cleaned })
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || !data.ok) {
+          setStatus(data.message || data.error || 'Failed to save FAQ.', 'error');
+          return;
+        }
+        items = data.items || cleaned;
+        if (data.updated_at && updatedEl) {
+          updatedEl.textContent = 'Updated ' + data.updated_at;
+        }
+        renderEditor();
+        setStatus('Saved! Changes are live on /faq.', 'ok');
+      } catch (_) {
+        setStatus('Network error while saving.', 'error');
+      } finally {
+        saveBtn.disabled = false;
+      }
+    });
+
+    resetBtn.addEventListener('click', async () => {
+      if (!window.confirm('Reset the FAQ back to the default sections?')) return;
+      resetBtn.disabled = true;
+      setStatus('Resetting...');
+      try {
+        const resp = await fetch('/api/admin/faq', {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            Authorization: 'Bearer ' + activeToken
+          },
+          body: JSON.stringify({ reset: true })
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || !data.ok) {
+          setStatus(data.message || data.error || 'Failed to reset FAQ.', 'error');
+          return;
+        }
+        items = data.items || [];
+        if (data.updated_at && updatedEl) {
+          updatedEl.textContent = 'Updated ' + data.updated_at;
+        }
+        renderEditor();
+        setStatus('Reset to default FAQ.', 'ok');
+      } catch (_) {
+        setStatus('Network error while resetting.', 'error');
+      } finally {
+        resetBtn.disabled = false;
+      }
+    });
+
+    checkAccess();
+  })();
+  </script>
+  {% endif %}
 </body>
 </html>
