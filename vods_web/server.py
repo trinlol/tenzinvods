@@ -492,7 +492,9 @@ def create_app(
         try:
             css_t = (pkg_dir / "static" / "archive.css").stat().st_mtime
             js_t = (pkg_dir / "static" / "archive.js").stat().st_mtime
-            return str(int(max(css_t, js_t)))
+            seas_p = pkg_dir / "static" / "seasonal.js"
+            seas_t = seas_p.stat().st_mtime if seas_p.exists() else 0.0
+            return str(int(max(css_t, js_t, seas_t)))
         except OSError:
             return "1"
 
@@ -587,6 +589,7 @@ def create_app(
             page_title="Privacy Policy",
             doc_code="PRIVACY",
             doc_type="privacy",
+            asset_version=_asset_version(),
         )
 
     @flask_app.get("/terms-of-service")
@@ -599,6 +602,7 @@ def create_app(
             page_title="Terms of Service",
             doc_code="TERMS",
             doc_type="terms",
+            asset_version=_asset_version(),
         )
 
     def _get_faq_data() -> tuple[str, list[dict[str, str]]]:
