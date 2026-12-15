@@ -1196,6 +1196,7 @@ button, input, select {
 .social-link--tiktok:hover svg { color: #fe2c55; }
 .social-link--instagram:hover svg { color: #e4405f; }
 .social-link--twitter:hover svg { color: #e7e9ea; }
+.social-link--discord:hover svg { color: #5865f2; }
 
 @media (max-width: 960px) {
   .social-link span {
