@@ -3481,7 +3481,8 @@ a.vod-yt-menu-item:hover {
 .live-followers-pill {
   font-size: 0.74rem;
   color: var(--text-muted);
-  font-family: var(--font-mono);
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
 }
 
 .live-fallback-notice {
@@ -3584,8 +3585,9 @@ a.vod-yt-menu-item:hover {
   border-radius: 6px;
   background: rgba(255, 255, 255, 0.045);
   border: 1px solid rgba(255, 255, 255, 0.08);
-  font-family: var(--font-mono);
-  font-size: 0.78rem;
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.8rem;
   font-weight: 600;
   color: var(--text-primary);
 }
