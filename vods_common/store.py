@@ -1183,6 +1183,38 @@ class CatalogStore:
         ]
         return items, total_count
 
+    def get_clip_by_slug(self, slug: str) -> dict[str, Any] | None:
+        clean_slug = str(slug or "").strip()
+        if not clean_slug:
+            return None
+        with self._connect() as conn:
+            r = conn.execute(
+                "SELECT * FROM clips WHERE slug = ?", (clean_slug,)
+            ).fetchone()
+        if not r:
+            return None
+        return {
+            "clip_id": str(r["clip_id"]),
+            "slug": str(r["slug"]),
+            "title": str(r["title"]),
+            "url": str(r["url"]),
+            "embed_url": str(r["embed_url"] or ""),
+            "thumbnail_url": str(r["thumbnail_url"] or ""),
+            "curator_login": str(r["curator_login"] or ""),
+            "curator_name": str(r["curator_name"] or ""),
+            "game": str(r["game"] or ""),
+            "view_count": int(r["view_count"] or 0),
+            "duration_sec": int(r["duration_sec"] or 0),
+            "vod_id": str(r["vod_id"] or ""),
+            "vod_offset_sec": (
+                int(r["vod_offset_sec"])
+                if r["vod_offset_sec"] is not None
+                else None
+            ),
+            "created_at": str(r["created_at"]),
+            "first_seen_at": str(r["first_seen_at"]),
+        }
+
     # ------------------------------------------------------------------
     # Pipeline run logging
     # ------------------------------------------------------------------

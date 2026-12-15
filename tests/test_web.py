@@ -965,3 +965,31 @@ def test_clips_storage_and_api_endpoint(web_env, monkeypatch):
     clips_after, total_after = store.list_clips(sort="views")
     assert total_after == 2
     assert clips_after[0]["view_count"] == 120
+
+    # Clip download rejects unknown/invalid slugs with 404
+    assert client.get("/api/clips/UnknownClipSlug/download").status_code == 404
+    assert client.get("/api/clips/bad!slug/download").status_code == 404
+
+    # Clip download streams saved clip as attachment MP4
+    import io
+
+    class _FakeResp(io.BytesIO):
+        def __init__(self, payload: bytes):
+            super().__init__(payload)
+            self.headers = {"Content-Length": str(len(payload))}
+
+    monkeypatch.setattr(
+        web_server,
+        "resolve_twitch_clip_mp4_url",
+        lambda slug: "https://d1ndex63qxojbr.cloudfront.net/fake.mp4?sig=x&token=y",
+    )
+    monkeypatch.setattr(
+        web_server.urllib.request,
+        "urlopen",
+        lambda req, timeout=15: _FakeResp(b"FAKE_MP4_BYTES"),
+    )
+    r_dl = client.get("/api/clips/FirstClipSlug/download")
+    assert r_dl.status_code == 200
+    assert r_dl.data == b"FAKE_MP4_BYTES"
+    assert "attachment" in (r_dl.headers.get("Content-Disposition") or "")
+    assert "FirstClipSlug.mp4" in (r_dl.headers.get("Content-Disposition") or "")

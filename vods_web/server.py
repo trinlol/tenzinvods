@@ -625,6 +625,85 @@ def fetch_streamer_chat_logs(
 
 _CLIPS_POLL_INTERVAL_SEC = 180.0
 _ALLOWED_CLIP_PERIODS = frozenset({"LAST_DAY", "LAST_WEEK", "LAST_MONTH", "ALL_TIME"})
+_SAFE_CLIP_SLUG_RE = re.compile(r"^[A-Za-z0-9_-]{4,128}$")
+_TWITCH_CLIP_TOKEN_HASH = (
+    "36b89d2507fce29e5ca551df756d27c1cfe079e2609642b4390aa4c35796eb11"
+)
+_ALLOWED_CLIP_CDN_SUFFIXES = (
+    ".cloudfront.net",
+    ".twitch.tv",
+    ".ttvnw.net",
+    ".jtvnw.net",
+)
+
+
+def resolve_twitch_clip_mp4_url(slug: str) -> str:
+    """Resolve the highest-quality signed MP4 URL for a Twitch clip slug via public GQL."""
+    clean_slug = (slug or "").strip()
+    if not _SAFE_CLIP_SLUG_RE.match(clean_slug):
+        return ""
+    body = json.dumps(
+        {
+            "operationName": "VideoAccessToken_Clip",
+            "variables": {"slug": clean_slug},
+            "extensions": {
+                "persistedQuery": {
+                    "version": 1,
+                    "sha256Hash": _TWITCH_CLIP_TOKEN_HASH,
+                }
+            },
+        }
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        "https://gql.twitch.tv/gql",
+        data=body,
+        headers={
+            "Client-ID": _TWITCH_GQL_CLIENT_ID,
+            "Content-Type": "application/json",
+            "User-Agent": "tenzinvods/1.0",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        return ""
+
+    clip_obj = ((payload or {}).get("data") or {}).get("clip") or {}
+    quals = clip_obj.get("videoQualities") or []
+    tok = clip_obj.get("playbackAccessToken") or {}
+    sig = str(tok.get("signature") or "").strip()
+    val = str(tok.get("value") or "").strip()
+    if not quals or not sig or not val:
+        return ""
+
+    def _q_sort(item: dict[str, Any]) -> int:
+        try:
+            return int(item.get("quality") or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    best = sorted(
+        [q for q in quals if isinstance(q, dict) and q.get("sourceURL")],
+        key=_q_sort,
+        reverse=True,
+    )
+    if not best:
+        return ""
+
+    source_url = str(best[0]["sourceURL"]).strip()
+    from urllib.parse import quote, urlparse
+
+    parsed = urlparse(source_url)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" or not any(
+        host.endswith(suf) for suf in _ALLOWED_CLIP_CDN_SUFFIXES
+    ):
+        return ""
+
+    sep = "&" if "?" in source_url else "?"
+    return f"{source_url}{sep}sig={quote(sig)}&token={quote(val)}"
 
 
 def fetch_twitch_clips(
@@ -1381,6 +1460,55 @@ def create_app(
         )
         resp.headers["Cache-Control"] = "no-store"
         return resp
+
+    @flask_app.get("/api/clips/<slug>/download")
+    def api_clip_download(slug: str) -> tuple[Response, int] | Response:
+        if not _SAFE_CLIP_SLUG_RE.match(slug):
+            return jsonify({"ok": False, "error": "invalid_clip_slug"}), 404
+        clip = catalog_store.get_clip_by_slug(slug)
+        if clip is None:
+            return jsonify({"ok": False, "error": "clip_not_found"}), 404
+
+        mp4_url = resolve_twitch_clip_mp4_url(slug)
+        if not mp4_url:
+            return jsonify({"ok": False, "error": "clip_download_unavailable"}), 502
+
+        try:
+            upstream_req = urllib.request.Request(
+                mp4_url, headers={"User-Agent": "Mozilla/5.0 tenzinvods/1.0"}
+            )
+            upstream_resp = urllib.request.urlopen(upstream_req, timeout=15)
+        except Exception:
+            return jsonify({"ok": False, "error": "clip_upstream_failed"}), 502
+
+        safe_title = re.sub(r"[^A-Za-z0-9._-]+", "_", clip.get("title") or "").strip("._-")[:60]
+        filename = f"{safe_title}_{slug}.mp4" if safe_title else f"{slug}.mp4"
+        content_len = upstream_resp.headers.get("Content-Length")
+
+        def _generate():
+            try:
+                while True:
+                    chunk = upstream_resp.read(65536)
+                    if not chunk:
+                        break
+                    yield chunk
+            finally:
+                try:
+                    upstream_resp.close()
+                except Exception:
+                    pass
+
+        headers = {
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        }
+        if content_len and content_len.isdigit():
+            headers["Content-Length"] = content_len
+        return Response(
+            stream_with_context(_generate()),
+            mimetype="video/mp4",
+            headers=headers,
+        )
 
     @flask_app.get("/api/catalog")
     def api_catalog() -> Response:

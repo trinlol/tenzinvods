@@ -3946,6 +3946,7 @@
             </div>
             <div class="clip-card-actions">
               <button type="button" class="clip-action-pill" data-play-clip="${escapeHtml(slug)}">Play</button>
+              <a class="clip-action-pill" href="/api/clips/${encodeURIComponent(slug)}/download" download title="Download clip MP4">Download</a>
               <button type="button" class="clip-action-pill" data-copy-clip="${escapeHtml(slug)}">Copy Link</button>
               <a class="clip-action-pill" href="${escapeHtml(c.url)}" target="_blank" rel="noopener noreferrer">Twitch &nearr;</a>
               ${hasVod ? `<a class="clip-action-pill clip-action-pill--vod" href="${escapeHtml(vodHref)}">Jump to VOD</a>` : ''}
