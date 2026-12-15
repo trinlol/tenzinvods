@@ -1,0 +1,51 @@
+services:
+  vods-web:
+    build: .
+    image: vods-trin-wtf:latest
+    container_name: vods-web
+    user: "1000:1000"
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    ports:
+      - "127.0.0.1:8790:8080"
+    volumes:
+      - /mnt/storage/vods/data:/data
+      - /mnt/storage/vods/thumbs:/data/thumbs
+      - /mnt/storage/vods/staging:/staging:ro
+      - /mnt/storage/vods/secrets:/secrets
+      - ./vods_web:/app/vods_web:ro
+      - ./vods_common:/app/vods_common:ro
+      - ./vods_pipeline:/app/vods_pipeline:ro
+      - ./tests:/app/tests:ro
+    networks:
+      - cloudflared_default
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  vods-worker:
+    build: .
+    image: vods-trin-wtf:latest
+    container_name: vods-worker
+    user: "1000:1000"
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    command: ["python", "-m", "vods_pipeline.worker"]
+    volumes:
+      - /mnt/storage/vods/data:/data
+      - /mnt/storage/vods/thumbs:/data/thumbs
+      - /mnt/storage/vods/staging:/staging
+      - /mnt/storage/vods/secrets:/secrets
+      - ./vods_common:/app/vods_common:ro
+      - ./vods_pipeline:/app/vods_pipeline:ro
+      - ./tests:/app/tests:ro
+
+networks:
+  cloudflared_default:
+    external: true

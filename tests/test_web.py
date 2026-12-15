@@ -1,0 +1,664 @@
+"""Tests for vods_web Flask backend and broadcast tape-archive frontend shell."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from vods_common import CatalogStore, Settings
+from vods_web.server import create_app
+
+
+@pytest.fixture()
+def web_env(tmp_path: Path):
+    data_dir = tmp_path / "data"
+    thumbs_dir = data_dir / "thumbs"
+    staging_dir = tmp_path / "staging"
+    secrets_dir = tmp_path / "secrets"
+    for d in (data_dir, thumbs_dir, staging_dir, secrets_dir):
+        d.mkdir(parents=True, exist_ok=True)
+
+    # Write a tiny valid JPEG header thumbnail fixture
+    (thumbs_dir / "2953075682.jpg").write_bytes(
+        b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\xff\xd9"
+    )
+
+    settings = Settings(
+        site_domain="vods.trin.wtf",
+        site_title="TenzinNiznet VOD Archive",
+        twitch_channel="TenzinNiznet",
+        admin_token="secret-operator-token-123",
+        admin_twitch_users=("trindotwtf", "tenzinniznet"),
+        data_dir=data_dir,
+        thumbs_dir=thumbs_dir,
+        staging_dir=staging_dir,
+        secrets_dir=secrets_dir,
+    )
+    store = CatalogStore.from_settings(settings)
+
+    # Seed multi-part VOD 2953075682 (6h 15m 41s = 22541s -> 3 parts, part 3 private_pending)
+    store.upsert_vod(
+        "2953075682",
+        channel="TenzinNiznet",
+        title="Small changes may go unnoticed today, but one day you'll look back.",
+        game="Just Chatting",
+        uploaded_at="2026-12-08T18:30:00Z",
+        duration_sec=22541.0,
+        view_count=14089,
+        twitch_url="https://www.twitch.tv/videos/2953075682",
+        thumbnail_file="2953075682.jpg",
+        status="uploaded",
+    )
+    store.replace_vod_parts(
+        "2953075682",
+        [
+            {
+                "part_index": 1,
+                "part_count": 3,
+                "start_sec": 0.0,
+                "end_sec": 10800.0,
+                "duration_sec": 10800.0,
+                "youtube_id": "ytPartOne01",
+                "youtube_url": "https://www.youtube.com/watch?v=ytPartOne01",
+                "privacy_status": "unlisted",
+                "state": "ready",
+            },
+            {
+                "part_index": 2,
+                "part_count": 3,
+                "start_sec": 10800.0,
+                "end_sec": 21600.0,
+                "duration_sec": 10800.0,
+                "youtube_id": "ytPartTwo02",
+                "youtube_url": "https://www.youtube.com/watch?v=ytPartTwo02",
+                "privacy_status": "unlisted",
+                "state": "ready",
+            },
+            {
+                "part_index": 3,
+                "part_count": 3,
+                "start_sec": 21600.0,
+                "end_sec": 22541.0,
+                "duration_sec": 941.0,
+                "youtube_id": "ytPartThr03",
+                "youtube_url": "https://www.youtube.com/watch?v=ytPartThr03",
+                "privacy_status": "private",
+                "state": "private_pending",
+            },
+        ],
+    )
+
+    # Seed single-part VOD
+    store.upsert_vod(
+        "2950000001",
+        channel="TenzinNiznet",
+        title="Short Cozy Stream",
+        game="Minecraft",
+        uploaded_at="2026-12-06T20:00:00Z",
+        duration_sec=7200.0,
+        view_count=5100,
+        twitch_url="https://www.twitch.tv/videos/2950000001",
+        thumbnail_file="",
+        status="uploaded",
+    )
+    store.replace_vod_parts(
+        "2950000001",
+        [
+            {
+                "part_index": 1,
+                "part_count": 1,
+                "start_sec": 0.0,
+                "end_sec": 7200.0,
+                "duration_sec": 7200.0,
+                "youtube_id": "ytSingle001",
+                "youtube_url": "https://www.youtube.com/watch?v=ytSingle001",
+                "privacy_status": "unlisted",
+                "state": "ready",
+            }
+        ],
+    )
+
+    app = create_app(settings=settings, store=store)
+    app.testing = True
+    return app, app.test_client(), store, settings
+
+
+def test_health_endpoint(web_env):
+    _, client, _, _ = web_env
+    resp = client.get("/health")
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data == {"ok": True, "db": "ok", "vod_count": 2}
+
+
+def test_index_and_vod_deep_link_render_shell(web_env):
+    _, client, _, _ = web_env
+
+    resp = client.get("/")
+    assert resp.status_code == 200
+    html = resp.get_data(as_text=True)
+    assert "TenzinNiznet VOD Archive" in html
+    assert "vods.trin.wtf" in html
+    assert "/static/archive.css" in html
+    assert "/static/archive.js" in html
+
+    deep = client.get("/vod/2953075682")
+    assert deep.status_code == 200
+    deep_html = deep.get_data(as_text=True)
+    assert 'data-initial-vod="2953075682"' in deep_html
+
+
+def test_static_assets_served(web_env):
+    _, client, _, _ = web_env
+    css_resp = client.get("/static/archive.css")
+    assert css_resp.status_code == 200
+    assert "#18191c" in css_resp.get_data(as_text=True)
+
+    js_resp = client.get("/static/archive.js")
+    assert js_resp.status_code == 200
+    assert "youtube-nocookie.com/embed/" in js_resp.get_data(as_text=True)
+
+
+def test_public_catalog_and_single_vod_endpoints(web_env):
+    _, client, _, _ = web_env
+
+    cat_resp = client.get("/api/catalog")
+    assert cat_resp.status_code == 200
+    assert cat_resp.headers.get("Cache-Control") == "no-store"
+    payload = cat_resp.get_json()
+    assert payload["site"] == {
+        "domain": "vods.trin.wtf",
+        "title": "TenzinNiznet VOD Archive",
+        "channel": "TenzinNiznet",
+    }
+    assert len(payload["vods"]) == 2
+    first = payload["vods"][0]
+    assert first["vod_id"] == "2953075682"
+    assert len(first["parts"]) == 3
+    assert "local_path" not in first["parts"][0]
+
+    vod_resp = client.get("/api/vods/2953075682")
+    assert vod_resp.status_code == 200
+    assert vod_resp.get_json()["vod_id"] == "2953075682"
+
+    missing_resp = client.get("/api/vods/nonexistent-id")
+    assert missing_resp.status_code == 404
+
+
+def test_thumbnails_endpoint_valid_and_traversal_blocked(web_env):
+    _, client, _, _ = web_env
+
+    ok_resp = client.get("/thumbs/2953075682.jpg")
+    assert ok_resp.status_code == 200
+    assert ok_resp.data.startswith(b"\xff\xd8\xff")
+
+    missing = client.get("/thumbs/missing.jpg")
+    assert missing.status_code == 404
+
+    invalid_ext = client.get("/thumbs/vods.db")
+    assert invalid_ext.status_code == 404
+
+    traversal = client.get("/thumbs/..%2Fvods.db")
+    assert traversal.status_code == 404
+
+
+def test_admin_endpoints_require_valid_bearer_token(web_env):
+    _, client, _, _ = web_env
+
+    # Missing token
+    assert client.get("/api/admin/status").status_code == 401
+    assert client.post("/api/admin/sync-request").status_code == 401
+    assert (
+        client.post(
+            "/api/admin/parts/ytPartThr03/privacy", json={"state": "ready"}
+        ).status_code
+        == 401
+    )
+
+    # Wrong token
+    bad_headers = {"Authorization": "Bearer wrong-token"}
+    assert client.get("/api/admin/status", headers=bad_headers).status_code == 401
+    assert (
+        client.post("/api/admin/sync-request", headers=bad_headers).status_code == 401
+    )
+    assert (
+        client.post(
+            "/api/admin/parts/ytPartThr03/privacy",
+            json={"state": "ready"},
+            headers=bad_headers,
+        ).status_code
+        == 401
+    )
+
+
+def test_admin_status_sync_and_privacy_override(web_env):
+    _, client, store, settings = web_env
+    headers = {"Authorization": f"Bearer {settings.admin_token}"}
+
+    # 1. Status endpoint
+    run_id = store.start_pipeline_run()
+    store.finish_pipeline_run(
+        run_id, status="ok", vods_discovered=1, parts_uploaded=3, summary="ok"
+    )
+
+    status_resp = client.get("/api/admin/status", headers=headers)
+    assert status_resp.status_code == 200
+    status_data = status_resp.get_json()
+    assert status_data["ok"] is True
+    assert status_data["counts"]["vods"]["uploaded"] == 2
+    assert status_data["counts"]["parts"]["ready"] == 3
+    assert status_data["counts"]["parts"]["private_pending"] == 1
+    assert status_data["sync_requested"] is False
+    assert isinstance(status_data["staging_disk_free_bytes"], int)
+    assert len(status_data["pipeline_runs"]) == 1
+
+    # 2. Sync request endpoint
+    sync_resp = client.post("/api/admin/sync-request", headers=headers)
+    assert sync_resp.status_code == 200
+    assert sync_resp.get_json()["sync_requested"] is True
+    assert store.is_sync_requested() is True
+
+    # 3. Manual privacy override endpoint
+    bad_state = client.post(
+        "/api/admin/parts/ytPartThr03/privacy",
+        json={"state": "invalid_state"},
+        headers=headers,
+    )
+    assert bad_state.status_code == 400
+
+    not_found = client.post(
+        "/api/admin/parts/unknownYtId/privacy",
+        json={"state": "ready"},
+        headers=headers,
+    )
+    assert not_found.status_code == 404
+
+    ok_override = client.post(
+        "/api/admin/parts/ytPartThr03/privacy",
+        json={"state": "ready"},
+        headers=headers,
+    )
+    assert ok_override.status_code == 200
+    assert ok_override.get_json() == {
+        "ok": True,
+        "youtube_id": "ytPartThr03",
+        "state": "ready",
+        "privacy_status": "unlisted",
+    }
+
+    # Verify catalog immediately reflects promotion
+    vod_after = client.get("/api/vods/2953075682").get_json()
+    part3 = [p for p in vod_after["parts"] if p["part_index"] == 3][0]
+    assert part3["state"] == "ready"
+    assert part3["privacy_status"] == "unlisted"
+    assert settings.catalog_path.is_file()
+
+
+def test_admin_endpoints_reject_when_admin_token_unconfigured(tmp_path: Path):
+    settings = Settings(
+        admin_token="",
+        data_dir=tmp_path / "data",
+        thumbs_dir=tmp_path / "data" / "thumbs",
+        staging_dir=tmp_path / "staging",
+        secrets_dir=tmp_path / "secrets",
+    )
+    settings.ensure_dirs()
+    store = CatalogStore.from_settings(settings)
+    app = create_app(settings=settings, store=store)
+    client = app.test_client()
+
+    assert client.get("/api/admin/status").status_code == 401
+    assert (
+        client.get(
+            "/api/admin/status", headers={"Authorization": "Bearer "}
+        ).status_code
+        == 401
+    )
+    assert (
+        client.post(
+            "/api/admin/sync-request", headers={"Authorization": "Bearer anything"}
+        ).status_code
+        == 401
+    )
+
+
+def test_empty_catalog_health_and_api(tmp_path: Path):
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        thumbs_dir=tmp_path / "data" / "thumbs",
+        staging_dir=tmp_path / "staging",
+        secrets_dir=tmp_path / "secrets",
+    )
+    settings.ensure_dirs()
+    store = CatalogStore.from_settings(settings)
+    app = create_app(settings=settings, store=store)
+    client = app.test_client()
+
+    health = client.get("/health")
+    assert health.status_code == 200
+    assert health.get_json() == {"ok": True, "db": "ok", "vod_count": 0}
+
+    cat = client.get("/api/catalog")
+    assert cat.status_code == 200
+    assert cat.get_json()["vods"] == []
+
+
+def test_chat_endpoint_serves_gzip_and_blocks_invalid_id(tmp_path):
+    import gzip
+    import json
+    from vods_common import CatalogStore, Settings
+    from vods_web.server import create_app
+
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        thumbs_dir=tmp_path / "data" / "thumbs",
+        chats_dir=tmp_path / "data" / "chats",
+        staging_dir=tmp_path / "staging",
+        secrets_dir=tmp_path / "secrets",
+        admin_token="test-token",
+    )
+    settings.ensure_dirs()
+    store = CatalogStore.from_settings(settings)
+
+    payload = {
+        "v": 1,
+        "vod_id": "2956922207",
+        "count": 1,
+        "comments": [[5.0, "NuVant", "#FF4500", ["hi"]]],
+    }
+    gz_file = settings.chats_dir / "2956922207.json.gz"
+    gz_file.write_bytes(gzip.compress(json.dumps(payload).encode("utf-8")))
+
+    app = create_app(settings=settings, store=store)
+    client = app.test_client()
+
+    # Valid gzipped chat (plain client)
+    resp = client.get("/api/vods/2956922207/chat")
+    assert resp.status_code == 200
+    assert resp.get_json()["count"] == 1
+
+    # Valid gzipped chat (gzip client)
+    resp_gz = client.get(
+        "/api/vods/2956922207/chat", headers={"Accept-Encoding": "gzip"}
+    )
+    assert resp_gz.status_code == 200
+    assert resp_gz.headers.get("Content-Encoding") == "gzip"
+    assert json.loads(gzip.decompress(resp_gz.data))["vod_id"] == "2956922207"
+
+    # Missing chat
+    assert client.get("/api/vods/9999999999/chat").status_code == 404
+
+    # Invalid ID / path traversal blocked
+    assert client.get("/api/vods/..%2Fsecret/chat").status_code == 404
+    assert client.get("/api/vods/not-a-number/chat").status_code == 404
+
+
+def test_legal_pages_render(tmp_path):
+    from vods_common import CatalogStore, Settings
+    from vods_web.server import create_app
+
+    settings = Settings(
+        site_domain="tenzinvods.com",
+        data_dir=tmp_path / "data",
+        thumbs_dir=tmp_path / "data" / "thumbs",
+        chats_dir=tmp_path / "data" / "chats",
+        staging_dir=tmp_path / "staging",
+        secrets_dir=tmp_path / "secrets",
+    )
+    settings.ensure_dirs()
+    app = create_app(settings=settings, store=CatalogStore.from_settings(settings))
+    client = app.test_client()
+
+    r_priv = client.get("/privacy-policy")
+    assert r_priv.status_code == 200
+    assert b"Privacy Policy" in r_priv.data
+    assert b"tenzinvods.com" in r_priv.data
+
+    r_tos = client.get("/terms-of-service")
+    assert r_tos.status_code == 200
+    assert b"Terms of Service" in r_tos.data
+    assert b"tenzinvods.com" in r_tos.data
+
+    r_faq = client.get("/faq")
+    assert r_faq.status_code == 200
+    assert b"How long is each VOD stored for?" in r_faq.data
+    assert b"foreseeable future" in r_faq.data
+    assert (
+        b"Why are YouTube uploads muted or missing parts of the stream?" in r_faq.data
+    )
+    assert b"Why can't I see any videos on the YouTube channel?" in r_faq.data
+    assert b"Can I download part or the entire unmuted VOD?" in r_faq.data
+    assert b"https://github.com/yt-dlp/yt-dlp" in r_faq.data
+    assert b"tenzinvods.com" in r_faq.data
+
+    # Home page footer links to the FAQ page
+    assert b'href="/faq"' in client.get("/").data
+
+
+def test_visitor_country_header_injected(web_env):
+    _, client, _, _ = web_env
+    r_us = client.get("/", headers={"CF-IPCountry": "US"})
+    assert r_us.status_code == 200
+    assert 'data-country="US"' in r_us.get_data(as_text=True)
+
+    r_gb = client.get("/", headers={"CF-IPCountry": "GB"})
+    assert r_gb.status_code == 200
+    assert 'data-country="GB"' in r_gb.get_data(as_text=True)
+
+    r_de = client.get("/vod/2953075682", headers={"CF-IPCountry": "DE"})
+    assert r_de.status_code == 200
+    assert 'data-country="DE"' in r_de.get_data(as_text=True)
+
+
+def test_progress_endpoint(web_env):
+    from vods_common.progress import write_progress
+
+    _, client, _, settings = web_env
+
+    # Idle by default
+    r0 = client.get("/api/progress")
+    assert r0.status_code == 200
+    assert r0.get_json()["active"] is False
+
+    # Active upload progress reported
+    write_progress(
+        settings.data_dir,
+        active=True,
+        stage="uploading",
+        vod_id="2956922207",
+        title="Test Stream",
+        percent=42.5,
+        speed_bps=12_500_000,
+        bytes_done=500_000_000,
+        bytes_total=1_200_000_000,
+        detail="Uploading Part 1/2",
+    )
+    r1 = client.get("/api/progress")
+    assert r1.status_code == 200
+    body = r1.get_json()
+    assert body["active"] is True
+    assert body["stage"] == "uploading"
+    assert body["percent"] == 42.5
+    assert body["speed_bps"] == 12_500_000
+
+
+def test_live_endpoint(web_env, monkeypatch):
+    import vods_web.server as srv
+
+    _, client, _, _ = web_env
+
+    monkeypatch.setattr(
+        srv,
+        "fetch_twitch_live_status",
+        lambda ch: {
+            "live": True,
+            "channel": ch,
+            "url": f"https://www.twitch.tv/{ch.lower()}",
+            "title": "Live Test Stream",
+            "game": "Just Chatting",
+            "viewers": 1450,
+        },
+    )
+    resp = client.get("/api/live")
+    assert resp.status_code == 200
+    body = resp.get_json()
+    assert body["live"] is True
+    assert body["game"] == "Just Chatting"
+    assert body["viewers"] == 1450
+
+
+def test_emotes_endpoint(web_env, monkeypatch):
+    import vods_web.server as srv
+
+    _, client, _, _ = web_env
+
+    monkeypatch.setattr(
+        srv,
+        "fetch_third_party_emotes",
+        lambda ch: {
+            "channel": ch,
+            "user_id": "108586685",
+            "count": 2,
+            "emotes": {
+                "OOOO": "https://cdn.7tv.app/emote/abc/2x.webp",
+                "LimeD": "https://cdn.7tv.app/emote/def/2x.webp",
+            },
+        },
+    )
+    resp = client.get("/api/emotes")
+    assert resp.status_code == 200
+    body = resp.get_json()
+    assert body["count"] == 2
+    assert body["emotes"]["OOOO"] == "https://cdn.7tv.app/emote/abc/2x.webp"
+
+
+def test_vod_download_endpoint(web_env):
+    _, client, store, _ = web_env
+
+    # VOD without hls_url returns 404 download_unavailable
+    r_missing = client.get("/api/vods/2953075682/download")
+    assert r_missing.status_code == 404
+    assert r_missing.get_json()["error"] == "download_unavailable"
+
+    # Invalid VOD ID blocked
+    assert client.get("/api/vods/not-a-number/download").status_code == 404
+
+
+def test_twitch_admin_delete_permissions(web_env, monkeypatch):
+    import vods_web.server as srv
+
+    _, client, store, _ = web_env
+
+    def fake_validate(token: str, expected_client_id: str = ""):
+        mapping = {
+            "tok-trin": {
+                "login": "trindotwtf",
+                "user_id": "130787130",
+                "client_id": expected_client_id,
+            },
+            "tok-tenzin": {
+                "login": "tenzinniznet",
+                "user_id": "108586685",
+                "client_id": expected_client_id,
+            },
+            "tok-viewer": {
+                "login": "randomviewer123",
+                "user_id": "999999",
+                "client_id": expected_client_id,
+            },
+        }
+        return mapping.get(token)
+
+    monkeypatch.setattr(srv, "validate_twitch_oauth_token", fake_validate)
+
+    # 1. Anonymous user -> is_admin False, delete -> 401
+    r_anon = client.get("/api/admin/me")
+    assert r_anon.status_code == 200
+    assert r_anon.get_json()["is_admin"] is False
+    assert client.delete("/api/admin/vods/2953075682").status_code == 401
+
+    # 2. Normal logged-in Twitch viewer -> is_admin False, delete -> 403
+    r_viewer = client.get(
+        "/api/admin/me", headers={"Authorization": "Bearer tok-viewer"}
+    )
+    assert r_viewer.status_code == 200
+    assert r_viewer.get_json()["authenticated"] is True
+    assert r_viewer.get_json()["is_admin"] is False
+    assert (
+        client.delete(
+            "/api/admin/vods/2953075682",
+            headers={"Authorization": "Bearer tok-viewer"},
+        ).status_code
+        == 403
+    )
+
+    # 3. Both trindotwtf and tenzinniznet have is_admin True
+    for tok, expected_login in [
+        ("tok-trin", "trindotwtf"),
+        ("tok-tenzin", "tenzinniznet"),
+    ]:
+        r_adm = client.get("/api/admin/me", headers={"Authorization": f"Bearer {tok}"})
+        assert r_adm.status_code == 200
+        assert r_adm.get_json()["is_admin"] is True
+        assert r_adm.get_json()["login"] == expected_login
+
+    # 4. Delete by trindotwtf removes VOD from DB, catalog, and local thumbs
+    r_del = client.delete(
+        "/api/admin/vods/2953075682",
+        headers={"Authorization": "Bearer tok-trin"},
+        json={"delete_youtube": True},
+    )
+    assert r_del.status_code == 200
+    del_body = r_del.get_json()
+    assert del_body["ok"] is True
+    assert del_body["deleted_by"] == "trindotwtf"
+    assert store.get_vod("2953075682") is None
+    assert client.get("/api/vods/2953075682").status_code == 404
+
+
+def test_sprites_api_endpoint(web_env):
+    _, client, _, settings = web_env
+    # Missing manifest returns 404
+    assert client.get("/api/vods/2953075682/sprites").status_code == 404
+
+    # Present manifest returns 200 with sheet URLs
+    (settings.thumbs_dir / "sprite_2953075682_001.jpg").write_bytes(b"\xff\xd8\xff\xd9")
+    (settings.thumbs_dir / "sprite_2953075682.json").write_text(
+        '{"ok": true, "vod_id": "2953075682", "interval_sec": 20, "thumb_w": 160, "thumb_h": 90, "cols": 10, "rows": 10, "sheets": ["/thumbs/sprite_2953075682_001.jpg"]}',
+        encoding="utf-8",
+    )
+    resp = client.get("/api/vods/2953075682/sprites")
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data["ok"] is True
+    assert data["sheets"] == ["/thumbs/sprite_2953075682_001.jpg"]
+    assert client.get("/thumbs/sprite_2953075682_001.jpg").status_code == 200
+
+
+def test_youtube_playlists_endpoint(web_env):
+    _, client, store, _ = web_env
+
+    resp = client.get("/api/youtube-playlists")
+    assert resp.status_code == 200
+    assert resp.get_json() == {"playlists": []}
+
+    store.set_kv_state(
+        "youtube_playlist:2026-12",
+        '{"month": "2026-12", "title": "December 2026", '
+        '"playlist_id": "PL_DEC", "url": "https://www.youtube.com/playlist?list=PL_DEC", '
+        '"privacy_status": "public"}',
+    )
+    store.set_kv_state(
+        "youtube_playlist:2027-01",
+        '{"month": "2027-01", "title": "January 2027", '
+        '"playlist_id": "PL_JAN", "url": "https://www.youtube.com/playlist?list=PL_JAN", '
+        '"privacy_status": "public"}',
+    )
+
+    resp = client.get("/api/youtube-playlists")
+    assert resp.status_code == 200
+    playlists = resp.get_json()["playlists"]
+    assert [p["month"] for p in playlists] == ["2027-01", "2026-12"]
+    assert playlists[1]["title"] == "December 2026"
+    assert playlists[1]["url"] == "https://www.youtube.com/playlist?list=PL_DEC"

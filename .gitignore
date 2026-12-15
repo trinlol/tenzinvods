@@ -1,0 +1,14 @@
+.env
+*.db
+*.db-wal
+*.db-shm
+client_secrets.json
+token.json
+secrets/
+data/
+staging/
+thumbs/
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/

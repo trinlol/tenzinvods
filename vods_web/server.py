@@ -1,0 +1,1154 @@
+"""Flask + Gunicorn web server for the vods.trin.wtf broadcast tape archive."""
+
+from __future__ import annotations
+
+import gzip
+import hashlib
+import hmac
+import json
+import os
+import re
+import shutil
+import threading
+import subprocess
+import time
+import urllib.request
+from functools import wraps
+from pathlib import Path
+from typing import Any, Callable
+
+from flask import (
+    Flask,
+    Response,
+    jsonify,
+    render_template,
+    request,
+    send_from_directory,
+    stream_with_context,
+)
+
+from vods_common import CatalogStore, Settings
+from vods_common.progress import read_progress
+
+_SAFE_THUMB_RE = re.compile(
+    r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.(?:jpg|jpeg|png|webp)$", re.IGNORECASE
+)
+_SAFE_VOD_ID_RE = re.compile(r"^(?:live_)?[0-9]{1,32}$")
+_ALLOWED_MANUAL_STATES = frozenset({"ready", "private_pending"})
+_ALLOWED_PRIVACY_STATUSES = frozenset({"unlisted", "public", "private"})
+
+
+def _get_staging_free_bytes(staging_dir: Path) -> int | None:
+    """Return free disk bytes on the staging volume, or None if unavailable."""
+    try:
+        target = staging_dir if staging_dir.exists() else staging_dir.parent
+        if not target.exists():
+            return None
+        return int(shutil.disk_usage(target).free)
+    except OSError:
+        return None
+
+
+def _is_valid_bearer(auth_header: str | None, expected_token: str) -> bool:
+    """Verify Authorization: Bearer <token> using constant-time comparison."""
+    if not expected_token or not auth_header:
+        return False
+    parts = auth_header.split(None, 1)
+    if len(parts) != 2 or parts[0].lower() != "bearer":
+        return False
+    provided = parts[1].strip()
+    if not provided:
+        return False
+    return hmac.compare_digest(provided, expected_token)
+
+
+_TWITCH_TOKEN_CACHE: dict[str, tuple[float, dict[str, str]]] = {}
+_TWITCH_TOKEN_CACHE_LOCK = threading.Lock()
+_TWITCH_TOKEN_CACHE_TTL_SEC = 60.0
+
+
+def _extract_bearer_token(auth_header: str | None) -> str:
+    if not auth_header:
+        return ""
+    parts = auth_header.split(None, 1)
+    if len(parts) != 2 or parts[0].lower() != "bearer":
+        return ""
+    return parts[1].strip()
+
+
+def validate_twitch_oauth_token(
+    token: str, expected_client_id: str = ""
+) -> dict[str, str] | None:
+    """Validate a Twitch user OAuth token via id.twitch.tv/oauth2/validate."""
+    clean = (token or "").strip()
+    if not clean:
+        return None
+    cache_key = hashlib.sha256(clean.encode("utf-8")).hexdigest()
+    now = time.monotonic()
+    with _TWITCH_TOKEN_CACHE_LOCK:
+        cached = _TWITCH_TOKEN_CACHE.get(cache_key)
+        if cached is not None and (now - cached[0]) < _TWITCH_TOKEN_CACHE_TTL_SEC:
+            info = cached[1]
+            if (
+                expected_client_id
+                and info.get("client_id")
+                and info["client_id"] != expected_client_id
+            ):
+                return None
+            return info
+
+    req = urllib.request.Request(
+        "https://id.twitch.tv/oauth2/validate",
+        headers={
+            "Authorization": f"OAuth {clean}",
+            "User-Agent": "tenzinvods/1.0",
+        },
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        return None
+
+    login = str((payload or {}).get("login") or "").strip().lower()
+    user_id = str((payload or {}).get("user_id") or "").strip()
+    client_id = str((payload or {}).get("client_id") or "").strip()
+    if not login:
+        return None
+    if expected_client_id and client_id != expected_client_id:
+        return None
+
+    result = {"login": login, "user_id": user_id, "client_id": client_id}
+    with _TWITCH_TOKEN_CACHE_LOCK:
+        if len(_TWITCH_TOKEN_CACHE) > 256:
+            _TWITCH_TOKEN_CACHE.clear()
+        _TWITCH_TOKEN_CACHE[cache_key] = (now, result)
+    return result
+
+
+_TWITCH_GQL_CLIENT_ID = "kimne78kx3ncx6brgo4mv6wki5h1ko"
+_LIVE_CACHE_TTL_SEC = 60.0
+
+
+def fetch_twitch_live_status(channel: str) -> dict[str, Any]:
+    """Query Twitch public GQL for live status of a channel (unauthenticated)."""
+    login = (channel or "").strip().lstrip("@").lower()
+    base = {
+        "live": False,
+        "channel": channel,
+        "url": f"https://www.twitch.tv/{login}" if login else "https://www.twitch.tv",
+    }
+    if not login:
+        return base
+
+    body = json.dumps(
+        {
+            "query": (
+                "query($login: String!) { "
+                "user(login: $login) { "
+                "displayName stream { id title viewersCount createdAt game { name } } "
+                "} }"
+            ),
+            "variables": {"login": login},
+        }
+    ).encode("utf-8")
+
+    req = urllib.request.Request(
+        "https://gql.twitch.tv/gql",
+        data=body,
+        headers={
+            "Client-ID": _TWITCH_GQL_CLIENT_ID,
+            "Content-Type": "application/json",
+            "User-Agent": "tenzinvods/1.0",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        return base
+
+    user = ((payload or {}).get("data") or {}).get("user") or {}
+    stream = user.get("stream")
+    if not isinstance(stream, dict):
+        return base
+
+    game_obj = stream.get("game") or {}
+    return {
+        "live": True,
+        "channel": str(user.get("displayName") or channel),
+        "url": f"https://www.twitch.tv/{login}",
+        "title": str(stream.get("title") or ""),
+        "game": str(game_obj.get("name") or ""),
+        "viewers": int(stream.get("viewersCount") or 0),
+        "started_at": str(stream.get("createdAt") or ""),
+    }
+
+
+_EMOTES_CACHE_TTL_SEC = 900.0
+
+
+def _http_get_json(url: str, timeout: float = 5.0) -> Any:
+    req = urllib.request.Request(url, headers={"User-Agent": "tenzinvods/1.0"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _resolve_twitch_user_id(channel: str) -> str:
+    login = (channel or "").strip().lstrip("@").lower()
+    if not login:
+        return ""
+    body = json.dumps(
+        {
+            "query": "query($login: String!) { user(login: $login) { id } }",
+            "variables": {"login": login},
+        }
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        "https://gql.twitch.tv/gql",
+        data=body,
+        headers={
+            "Client-ID": _TWITCH_GQL_CLIENT_ID,
+            "Content-Type": "application/json",
+            "User-Agent": "tenzinvods/1.0",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+        return str(
+            (((payload or {}).get("data") or {}).get("user") or {}).get("id") or ""
+        )
+    except Exception:
+        return ""
+
+
+def fetch_third_party_emotes(channel: str) -> dict[str, Any]:
+    """Fetch 7TV, BTTV, and FFZ global + channel emotes for a Twitch channel."""
+    emotes: dict[str, str] = {}
+    user_id = _resolve_twitch_user_id(channel)
+
+    # 1. BTTV global
+    try:
+        for e in (
+            _http_get_json("https://api.betterttv.net/3/cached/emotes/global") or []
+        ):
+            code = e.get("code")
+            eid = e.get("id")
+            if code and eid:
+                emotes[str(code)] = f"https://cdn.betterttv.net/emote/{eid}/2x"
+    except Exception:
+        pass
+
+    # 2. 7TV global
+    try:
+        data = _http_get_json("https://7tv.io/v3/emote-sets/global") or {}
+        for e in data.get("emotes") or []:
+            name = e.get("name")
+            eid = e.get("id")
+            if name and eid:
+                emotes[str(name)] = f"https://cdn.7tv.app/emote/{eid}/2x.webp"
+    except Exception:
+        pass
+
+    if user_id:
+        # 3. FFZ channel
+        try:
+            data = (
+                _http_get_json(f"https://api.frankerfacez.com/v1/room/id/{user_id}")
+                or {}
+            )
+            for em_set in (data.get("sets") or {}).values():
+                for e in em_set.get("emoticons") or []:
+                    name = e.get("name")
+                    urls = e.get("urls") or {}
+                    url = urls.get("2") or urls.get("1") or urls.get("4")
+                    if name and url:
+                        if str(url).startswith("//"):
+                            url = "https:" + str(url)
+                        emotes[str(name)] = str(url)
+        except Exception:
+            pass
+
+        # 4. BTTV channel
+        try:
+            data = (
+                _http_get_json(
+                    f"https://api.betterttv.net/3/cached/users/twitch/{user_id}"
+                )
+                or {}
+            )
+            for group in ("channelEmotes", "sharedEmotes"):
+                for e in data.get(group) or []:
+                    code = e.get("code")
+                    eid = e.get("id")
+                    if code and eid:
+                        emotes[str(code)] = f"https://cdn.betterttv.net/emote/{eid}/2x"
+        except Exception:
+            pass
+
+        # 5. 7TV channel (highest priority)
+        try:
+            data = _http_get_json(f"https://7tv.io/v3/users/twitch/{user_id}") or {}
+            em_set = data.get("emote_set") or {}
+            for e in em_set.get("emotes") or []:
+                name = e.get("name")
+                eid = e.get("id")
+                if name and eid:
+                    emotes[str(name)] = f"https://cdn.7tv.app/emote/{eid}/2x.webp"
+        except Exception:
+            pass
+
+    return {
+        "channel": channel,
+        "user_id": user_id,
+        "count": len(emotes),
+        "emotes": emotes,
+    }
+
+
+def _dir_size_bytes(path: Path) -> int:
+    total = 0
+    try:
+        if not path.exists():
+            return 0
+        for item in path.rglob("*"):
+            try:
+                if item.is_file():
+                    total += item.stat().st_size
+            except OSError:
+                continue
+    except OSError:
+        return 0
+    return total
+
+
+def _detect_visitor_country() -> str:
+    """Detect visitor ISO-3166 alpha-2 country code from Cloudflare CF-IPCountry header."""
+    cf_country = (request.headers.get("CF-IPCountry") or "").strip().upper()
+    if len(cf_country) == 2 and cf_country.isalpha() and cf_country not in ("XX", "T1"):
+        return cf_country
+    accept_lang = (request.headers.get("Accept-Language") or "").lower()
+    if "en-us" in accept_lang.split(",")[0]:
+        return "US"
+    return "GB"
+
+
+def create_app(
+    settings: Settings | None = None,
+    store: CatalogStore | None = None,
+) -> Flask:
+    """Create and configure the Flask application for vods-web."""
+    cfg = settings or Settings.from_env()
+    catalog_store = store or CatalogStore.from_settings(cfg)
+
+    pkg_dir = Path(__file__).resolve().parent
+    flask_app = Flask(
+        __name__,
+        template_folder=str(pkg_dir / "templates"),
+        static_folder=str(pkg_dir / "static"),
+        static_url_path="/static",
+    )
+    flask_app.config["VODS_SETTINGS"] = cfg
+    flask_app.config["VODS_STORE"] = catalog_store
+
+    def require_admin(fn: Callable[..., Any]) -> Callable[..., Any]:
+        @wraps(fn)
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            auth_header = request.headers.get("Authorization")
+            if not _is_valid_bearer(auth_header, cfg.admin_token):
+                return jsonify({"ok": False, "error": "unauthorized"}), 401
+            return fn(*args, **kwargs)
+
+        return wrapper
+
+    @flask_app.after_request
+    def _security_headers(resp: Response) -> Response:
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        return resp
+
+    # ------------------------------------------------------------------
+    # Frontend HTML Shell Routes
+    # ------------------------------------------------------------------
+
+    def _asset_version() -> str:
+        try:
+            css_t = (pkg_dir / "static" / "archive.css").stat().st_mtime
+            js_t = (pkg_dir / "static" / "archive.js").stat().st_mtime
+            return str(int(max(css_t, js_t)))
+        except OSError:
+            return "1"
+
+    @flask_app.get("/")
+    def index() -> str:
+        return render_template(
+            "index.html",
+            site_title=cfg.site_title,
+            site_domain=cfg.site_domain,
+            twitch_channel=cfg.twitch_channel,
+            initial_vod_id=None,
+            visitor_country=_detect_visitor_country(),
+            twitch_client_id=(os.environ.get("TWITCH_CLIENT_ID") or "").strip(),
+            asset_version=_asset_version(),
+        )
+
+    @flask_app.get("/vod/<vod_id>")
+    def vod_detail(vod_id: str) -> str:
+        return render_template(
+            "index.html",
+            site_title=cfg.site_title,
+            site_domain=cfg.site_domain,
+            twitch_channel=cfg.twitch_channel,
+            initial_vod_id=vod_id,
+            visitor_country=_detect_visitor_country(),
+            twitch_client_id=(os.environ.get("TWITCH_CLIENT_ID") or "").strip(),
+            asset_version=_asset_version(),
+        )
+
+    @flask_app.get("/auth/twitch/callback")
+    def twitch_auth_callback() -> Response:
+        html = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Signing in with Twitch…</title>
+  <style>
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #18191c; color: #f1f3f5; font-family: system-ui, sans-serif; }
+    p { font-size: 0.95rem; color: #b8bec8; }
+  </style>
+</head>
+<body>
+  <p id="status">Completing Twitch sign-in…</p>
+  <script>
+  (async function () {
+    const statusEl = document.getElementById('status');
+    try {
+      const hash = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+      const token = hash.get('access_token') || '';
+      const state = hash.get('state') || '';
+      const expected = sessionStorage.getItem('twitch_oauth_state') || '';
+      sessionStorage.removeItem('twitch_oauth_state');
+
+      if (!token || (expected && state !== expected)) {
+        statusEl.textContent = 'Sign-in cancelled or invalid state. Redirecting…';
+        setTimeout(() => { window.location.replace('/'); }, 1000);
+        return;
+      }
+
+      const resp = await fetch('https://id.twitch.tv/oauth2/validate', {
+        headers: { Authorization: 'OAuth ' + token }
+      });
+      if (!resp.ok) throw new Error('Token validation failed');
+      const info = await resp.json();
+      if (!info || !info.login) throw new Error('Missing Twitch username');
+
+      localStorage.setItem('vods_twitch_auth', JSON.stringify({
+        token: token,
+        login: String(info.login).toLowerCase(),
+        expiresAt: Date.now() + (Number(info.expires_in || 3600) * 1000)
+      }));
+      window.location.replace('/');
+    } catch (err) {
+      statusEl.textContent = 'Twitch sign-in failed. Redirecting…';
+      setTimeout(() => { window.location.replace('/'); }, 1200);
+    }
+  })();
+  </script>
+</body>
+</html>"""
+        resp = Response(html, mimetype="text/html")
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    @flask_app.get("/privacy-policy")
+    def privacy_policy() -> str:
+        return render_template(
+            "legal.html",
+            site_title=cfg.site_title,
+            site_domain=cfg.site_domain,
+            twitch_channel=cfg.twitch_channel,
+            page_title="Privacy Policy",
+            doc_code="PRIVACY",
+            doc_type="privacy",
+        )
+
+    @flask_app.get("/terms-of-service")
+    def terms_of_service() -> str:
+        return render_template(
+            "legal.html",
+            site_title=cfg.site_title,
+            site_domain=cfg.site_domain,
+            twitch_channel=cfg.twitch_channel,
+            page_title="Terms of Service",
+            doc_code="TERMS",
+            doc_type="terms",
+        )
+
+    @flask_app.get("/faq")
+    def faq() -> str:
+        return render_template(
+            "legal.html",
+            site_title=cfg.site_title,
+            site_domain=cfg.site_domain,
+            twitch_channel=cfg.twitch_channel,
+            page_title="FAQ",
+            doc_code="FAQ",
+            doc_type="faq",
+        )
+
+    # ------------------------------------------------------------------
+    # Public Read-Only API & Assets
+    # ------------------------------------------------------------------
+
+    @flask_app.get("/favicon.ico")
+    def favicon_ico() -> Response:
+        resp = send_from_directory(
+            pkg_dir / "static", "favicon.png", mimetype="image/png"
+        )
+        resp.headers.setdefault("Cache-Control", "public, max-age=86400")
+        return resp
+
+    @flask_app.get("/health")
+    def health() -> tuple[Response, int]:
+        try:
+            db_ok = catalog_store.ping()
+            vod_count = catalog_store.count_vods() if db_ok else 0
+        except Exception:
+            return jsonify({"ok": False, "db": "error", "vod_count": 0}), 503
+
+        if not db_ok:
+            return jsonify({"ok": False, "db": "error", "vod_count": 0}), 503
+        return jsonify({"ok": True, "db": "ok", "vod_count": vod_count}), 200
+
+    _live_cache: dict[str, Any] = {"ts": 0.0, "data": None}
+
+    @flask_app.get("/api/live")
+    def api_live() -> Response:
+        now_ts = time.monotonic()
+        cached = _live_cache.get("data")
+        if (
+            cached is not None
+            and (now_ts - float(_live_cache.get("ts", 0.0))) < _LIVE_CACHE_TTL_SEC
+        ):
+            resp = jsonify(cached)
+            resp.headers["Cache-Control"] = "public, max-age=30"
+            return resp
+
+        data = fetch_twitch_live_status(cfg.twitch_channel)
+        fallback_ch = (os.environ.get("FALLBACK_LIVE_CHANNEL") or "").strip()
+        if (
+            not data.get("live")
+            and fallback_ch
+            and fallback_ch.lower() != cfg.twitch_channel.lower()
+        ):
+            fb = fetch_twitch_live_status(fallback_ch)
+            if fb.get("live"):
+                fb["is_fallback"] = True
+                data = dict(data)
+                data["fallback_live"] = fb
+        _live_cache["ts"] = now_ts
+        _live_cache["data"] = data
+        resp = jsonify(data)
+        resp.headers["Cache-Control"] = "public, max-age=30"
+        return resp
+
+    _emotes_cache: dict[str, Any] = {"ts": 0.0, "data": None}
+
+    @flask_app.get("/api/emotes")
+    def api_emotes() -> Response:
+        now_ts = time.monotonic()
+        cached = _emotes_cache.get("data")
+        if (
+            cached is not None
+            and (now_ts - float(_emotes_cache.get("ts", 0.0))) < _EMOTES_CACHE_TTL_SEC
+        ):
+            resp = jsonify(cached)
+            resp.headers["Cache-Control"] = "public, max-age=900"
+            return resp
+
+        data = fetch_third_party_emotes(cfg.twitch_channel)
+        _emotes_cache["ts"] = now_ts
+        _emotes_cache["data"] = data
+        resp = jsonify(data)
+        resp.headers["Cache-Control"] = "public, max-age=900"
+        return resp
+
+    @flask_app.get("/api/catalog")
+    def api_catalog() -> Response:
+        payload = catalog_store.get_catalog(site_meta=cfg.site_meta())
+        try:
+            file_sizes = catalog_store.list_kv_state_by_prefix("vod_file_size:")
+        except Exception:
+            file_sizes = {}
+        for vod in payload.get("vods") or []:
+            raw_size = file_sizes.get(f"vod_file_size:{vod.get('vod_id')}")
+            try:
+                vod["file_size_bytes"] = int(raw_size) if raw_size else 0
+            except (TypeError, ValueError):
+                vod["file_size_bytes"] = 0
+        resp = jsonify(payload)
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    @flask_app.get("/api/youtube-playlists")
+    def api_youtube_playlists() -> Response:
+        try:
+            raw_items = catalog_store.list_kv_state_by_prefix("youtube_playlist:")
+        except Exception:
+            raw_items = {}
+        playlists: list[dict[str, str]] = []
+        for key, raw_value in (raw_items or {}).items():
+            try:
+                data = json.loads(raw_value or "{}")
+            except Exception:
+                continue
+            if not isinstance(data, dict):
+                continue
+            playlist_id = str(data.get("playlist_id") or "").strip()
+            url = str(data.get("url") or "").strip()
+            if not url and playlist_id:
+                url = f"https://www.youtube.com/playlist?list={playlist_id}"
+            month = str(data.get("month") or str(key).split(":", 1)[-1]).strip()
+            title = str(data.get("title") or "").strip()
+            if not playlist_id or not url:
+                continue
+            playlists.append(
+                {"month": month, "title": title, "playlist_id": playlist_id, "url": url}
+            )
+        playlists.sort(key=lambda p: p["month"], reverse=True)
+        resp = jsonify({"playlists": playlists[:12]})
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    _progress_sample: dict[str, Any] = {
+        "vod_id": None,
+        "ts": 0.0,
+        "bytes": 0,
+        "speed_bps": 0.0,
+    }
+
+    @flask_app.get("/api/progress")
+    def api_progress() -> Response:
+        data = read_progress(cfg.data_dir)
+        active_vod = None
+        if not data.get("active") or (
+            data.get("stage") == "downloading_video" and data.get("speed_bps") is None
+        ):
+            try:
+                for v in catalog_store.list_vods(include_internal=True):
+                    if v.get("status") in ("downloading", "splitting", "uploading"):
+                        active_vod = v
+                        break
+            except Exception:
+                active_vod = None
+
+        if active_vod is not None:
+            vid = str(active_vod["vod_id"])
+            status = str(active_vod.get("status") or "")
+            staging_vod = Path(cfg.staging_dir) / vid
+            raw_mp4 = staging_vod / "raw.mp4"
+            if status == "splitting" and raw_mp4.is_file():
+                raw_sz = raw_mp4.stat().st_size
+                parts_sz = sum(
+                    p.stat().st_size
+                    for p in staging_vod.glob("part_*.mp4")
+                    if p.is_file()
+                )
+                cur_bytes = parts_sz
+            else:
+                raw_sz = 0
+                cur_bytes = _dir_size_bytes(staging_vod)
+            now_ts = time.monotonic()
+
+            speed_bps = _progress_sample.get("speed_bps", 0.0)
+            if (
+                _progress_sample.get("vod_id") == vid
+                and _progress_sample.get("ts", 0.0) > 0
+            ):
+                dt = now_ts - float(_progress_sample["ts"])
+                if dt >= 1.0:
+                    delta = cur_bytes - int(_progress_sample.get("bytes", 0))
+                    if delta >= 0:
+                        speed_bps = delta / dt
+                    _progress_sample.update(
+                        {"ts": now_ts, "bytes": cur_bytes, "speed_bps": speed_bps}
+                    )
+            else:
+                _progress_sample.update(
+                    {"vod_id": vid, "ts": now_ts, "bytes": cur_bytes, "speed_bps": 0.0}
+                )
+
+            if not data.get("active"):
+                est_total = (
+                    int(float(active_vod.get("duration_sec") or 0) * 780_000) or None
+                )
+                pct = None
+                if status == "downloading" and est_total and cur_bytes > 0:
+                    pct = min(99.0, round((cur_bytes / est_total) * 100.0, 1))
+                elif status == "splitting" and raw_sz > 0:
+                    est_total = raw_sz
+                    pct = min(99.0, round((cur_bytes / raw_sz) * 100.0, 1))
+                elif status == "uploading":
+                    cur_bytes = 0
+                stage_map = {
+                    "downloading": "downloading_video",
+                    "splitting": "splitting",
+                    "uploading": "uploading",
+                }
+                detail_map = {
+                    "downloading": "Downloading stream from Twitch",
+                    "splitting": "Splitting into 3-hour parts",
+                    "uploading": "Uploading to YouTube",
+                }
+                data = {
+                    "active": True,
+                    "stage": stage_map.get(status, status),
+                    "vod_id": vid,
+                    "title": str(active_vod.get("title") or ""),
+                    "percent": pct,
+                    "speed_bps": round(float(speed_bps), 1)
+                    if status == "downloading" and speed_bps > 0
+                    else None,
+                    "bytes_done": cur_bytes if cur_bytes > 0 else None,
+                    "bytes_total": est_total if status == "downloading" else None,
+                    "detail": detail_map.get(status, status),
+                }
+            elif data.get("stage") == "downloading_video":
+                if cur_bytes > 0:
+                    data["bytes_done"] = cur_bytes
+                if speed_bps > 0:
+                    data["speed_bps"] = round(float(speed_bps), 1)
+
+        resp = jsonify(data)
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    @flask_app.get("/api/vods/<vod_id>")
+    def api_vod_detail(vod_id: str) -> tuple[Response, int] | Response:
+        vod = catalog_store.get_vod(vod_id, include_internal=False)
+        if vod is None:
+            resp = jsonify({"ok": False, "error": "vod_not_found"})
+            resp.headers["Cache-Control"] = "no-store"
+            return resp, 404
+        resp = jsonify(vod)
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    _download_sem = threading.Semaphore(2)
+
+    @flask_app.get("/api/vods/<vod_id>/download")
+    def api_vod_download(vod_id: str) -> Response | tuple[Response, int]:
+        if not _SAFE_VOD_ID_RE.match(vod_id):
+            return jsonify({"ok": False, "error": "invalid_vod_id"}), 404
+
+        vod = catalog_store.get_vod(vod_id, include_internal=False)
+        if vod is None:
+            return jsonify({"ok": False, "error": "vod_not_found"}), 404
+
+        hls_url = str(vod.get("hls_url") or "").strip()
+        if not hls_url or not (
+            hls_url.startswith("https://") or hls_url.startswith("http://")
+        ):
+            return jsonify({"ok": False, "error": "download_unavailable"}), 404
+
+        if not _download_sem.acquire(blocking=False):
+            return jsonify(
+                {
+                    "ok": False,
+                    "error": "too_many_downloads",
+                    "message": "Download slots busy, please try again shortly.",
+                }
+            ), 429
+
+        safe_title = (
+            re.sub(
+                r"[^A-Za-z0-9 _.-]+", "", str(vod.get("title") or f"vod_{vod_id}")
+            ).strip()[:70]
+            or f"vod_{vod_id}"
+        )
+        filename = f"{safe_title}.mp4"
+        ffmpeg_exe = shutil.which(cfg.ffmpeg_bin) or cfg.ffmpeg_bin
+
+        cmd = [
+            ffmpeg_exe,
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-i",
+            hls_url,
+            "-c",
+            "copy",
+            "-bsf:a",
+            "aac_adtstoasc",
+            "-movflags",
+            "frag_keyframe+empty_moov+default_base_moof",
+            "-f",
+            "mp4",
+            "pipe:1",
+        ]
+
+        def _generate():
+            proc = None
+            try:
+                proc = subprocess.Popen(
+                    cmd,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    bufsize=256 * 1024,
+                )
+                assert proc.stdout is not None
+                while True:
+                    chunk = proc.stdout.read(256 * 1024)
+                    if not chunk:
+                        break
+                    yield chunk
+            finally:
+                if proc is not None:
+                    try:
+                        if proc.poll() is None:
+                            proc.terminate()
+                            proc.wait(timeout=5)
+                    except Exception:
+                        try:
+                            proc.kill()
+                        except Exception:
+                            pass
+                _download_sem.release()
+
+        resp = Response(stream_with_context(_generate()), mimetype="video/mp4")
+        resp.headers["Content-Disposition"] = f'attachment; filename="{filename}"'
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    @flask_app.get("/api/vods/<vod_id>/chat")
+    def api_vod_chat(vod_id: str) -> tuple[Response, int] | Response:
+        if not _SAFE_VOD_ID_RE.match(vod_id):
+            return jsonify({"ok": False, "error": "invalid_vod_id"}), 404
+
+        chats_dir = Path(cfg.chats_dir)
+        gz_path = chats_dir / f"{vod_id}.json.gz"
+        raw_path = chats_dir / f"{vod_id}.json"
+
+        if gz_path.is_file():
+            accept_enc = (request.headers.get("Accept-Encoding") or "").lower()
+            raw_bytes = gz_path.read_bytes()
+            if "gzip" in accept_enc:
+                resp = Response(raw_bytes, mimetype="application/json")
+                resp.headers["Content-Encoding"] = "gzip"
+            else:
+                resp = Response(gzip.decompress(raw_bytes), mimetype="application/json")
+            resp.headers["Cache-Control"] = "public, max-age=86400"
+            resp.headers["Vary"] = "Accept-Encoding"
+            return resp
+
+        if raw_path.is_file():
+            resp = Response(raw_path.read_bytes(), mimetype="application/json")
+            resp.headers["Cache-Control"] = "public, max-age=86400"
+            return resp
+
+        resp = jsonify({"ok": False, "error": "chat_not_found"})
+        resp.headers["Cache-Control"] = "no-store"
+        return resp, 404
+
+    @flask_app.get("/api/vods/<vod_id>/sprites")
+    def api_vod_sprites(vod_id: str) -> Response | tuple[Response, int]:
+        if not _SAFE_VOD_ID_RE.match(vod_id):
+            return jsonify({"ok": False, "sheets": []}), 404
+        manifest_path = Path(cfg.thumbs_dir) / f"sprite_{vod_id}.json"
+        if not manifest_path.is_file():
+            resp = jsonify({"ok": False, "sheets": []})
+            resp.headers["Cache-Control"] = "no-store"
+            return resp, 404
+        resp = Response(manifest_path.read_bytes(), mimetype="application/json")
+        resp.headers["Cache-Control"] = "public, max-age=86400"
+        return resp
+
+    @flask_app.get("/thumbs/<filename>")
+    def serve_thumb(filename: str) -> Response | tuple[Response, int]:
+        if not _SAFE_THUMB_RE.match(filename):
+            return jsonify({"ok": False, "error": "invalid_filename"}), 404
+        thumbs_dir = Path(cfg.thumbs_dir)
+        target = thumbs_dir / filename
+        if not target.is_file():
+            return jsonify({"ok": False, "error": "thumbnail_not_found"}), 404
+        resp = send_from_directory(thumbs_dir, filename)
+        resp.headers.setdefault("Cache-Control", "public, max-age=86400")
+        return resp
+
+    # ------------------------------------------------------------------
+    # Operator Endpoints (Bearer Token Protected)
+    # ------------------------------------------------------------------
+
+    def _resolve_admin_identity() -> tuple[bool, bool, str]:
+        """Return (authenticated, is_admin, login) from Bearer token (ADMIN_TOKEN or Twitch OAuth)."""
+        auth_header = request.headers.get("Authorization")
+        if _is_valid_bearer(auth_header, cfg.admin_token):
+            return True, True, "operator"
+        bearer = _extract_bearer_token(auth_header)
+        if not bearer:
+            return False, False, ""
+        expected_cid = (os.environ.get("TWITCH_CLIENT_ID") or "").strip()
+        info = validate_twitch_oauth_token(bearer, expected_client_id=expected_cid)
+        if not info:
+            return False, False, ""
+        allowed_admins = frozenset(u.lower() for u in cfg.admin_twitch_users)
+        login = info["login"]
+        return True, (login in allowed_admins), login
+
+    @flask_app.get("/api/admin/me")
+    def admin_me() -> Response:
+        authenticated, is_admin, login = _resolve_admin_identity()
+        resp = jsonify(
+            {
+                "ok": True,
+                "authenticated": authenticated,
+                "is_admin": is_admin,
+                "login": login,
+            }
+        )
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    @flask_app.route("/api/admin/vods/<vod_id>", methods=["DELETE"])
+    @flask_app.route("/api/admin/vods/<vod_id>/delete", methods=["POST"])
+    def admin_delete_vod(vod_id: str) -> tuple[Response, int] | Response:
+        authenticated, is_admin, admin_login = _resolve_admin_identity()
+        if not authenticated:
+            return jsonify({"ok": False, "error": "unauthorized"}), 401
+        if not is_admin:
+            return jsonify({"ok": False, "error": "forbidden"}), 403
+
+        if not _SAFE_VOD_ID_RE.match(vod_id):
+            return jsonify({"ok": False, "error": "invalid_vod_id"}), 400
+
+        prog = read_progress(cfg.data_dir)
+        if prog.get("active") and str(prog.get("vod_id") or "") == vod_id:
+            return jsonify(
+                {
+                    "ok": False,
+                    "error": "stream_currently_processing",
+                    "message": "Cannot delete a stream while it is actively being recorded or uploaded.",
+                }
+            ), 409
+
+        body = request.get_json(silent=True) or {}
+        if "delete_youtube" in body:
+            delete_youtube = bool(body.get("delete_youtube"))
+        else:
+            q_val = (request.args.get("delete_youtube") or "true").strip().lower()
+            delete_youtube = q_val not in ("0", "false", "no")
+
+        deleted_vod = catalog_store.delete_vod(vod_id)
+        if deleted_vod is None:
+            return jsonify({"ok": False, "error": "vod_not_found"}), 404
+
+        try:
+            catalog_store.export_catalog(site_meta=cfg.site_meta())
+        except OSError:
+            pass
+
+        # Remove local thumbnail and chat files
+        deleted_local_files: list[str] = []
+        thumb_name = str(deleted_vod.get("thumbnail_file") or "").strip()
+        candidate_paths = [
+            Path(cfg.thumbs_dir) / f"{vod_id}.jpg",
+            Path(cfg.chats_dir) / f"{vod_id}.json.gz",
+            Path(cfg.chats_dir) / f"{vod_id}.json",
+            Path(cfg.data_dir) / "chats" / f"{vod_id}.json.gz",
+            Path(cfg.data_dir) / "chats" / f"{vod_id}.json",
+        ]
+        if thumb_name and _SAFE_THUMB_RE.match(thumb_name):
+            candidate_paths.append(Path(cfg.thumbs_dir) / thumb_name)
+        candidate_paths.extend(Path(cfg.thumbs_dir).glob(f"sprite_{vod_id}*"))
+
+        seen_paths: set[Path] = set()
+        for p in candidate_paths:
+            if p in seen_paths:
+                continue
+            seen_paths.add(p)
+            try:
+                if p.is_file():
+                    p.unlink()
+                    deleted_local_files.append(p.name)
+            except OSError:
+                pass
+
+        # Remove Backblaze B2 / S3 HLS segments
+        deleted_b2_objects = 0
+        b2_error = ""
+        if cfg.r2_enabled:
+            try:
+                from vods_pipeline.r2_uploader import R2HlsUploader
+
+                uploader = R2HlsUploader(
+                    account_id=cfg.r2_account_id,
+                    endpoint_url=cfg.effective_s3_endpoint,
+                    access_key_id=cfg.r2_access_key_id,
+                    secret_access_key=cfg.r2_secret_access_key,
+                    bucket=cfg.r2_bucket,
+                    public_base_url=cfg.r2_public_base_url,
+                    ffmpeg_bin=cfg.ffmpeg_bin,
+                )
+                deleted_b2_objects = uploader.delete_vod(vod_id)
+            except Exception as exc:
+                b2_error = str(exc)
+
+        # Optionally delete YouTube uploads
+        deleted_youtube_ids: list[str] = []
+        youtube_errors: list[str] = []
+        if delete_youtube:
+            yt_ids: list[str] = []
+            for part in deleted_vod.get("parts") or []:
+                yid = str(part.get("youtube_id") or "").strip()
+                if yid and yid not in yt_ids:
+                    yt_ids.append(yid)
+            if yt_ids and Path(cfg.token_path).is_file():
+                try:
+                    from vods_pipeline.youtube_client import YouTubeClient
+
+                    yt_client = YouTubeClient(
+                        token_path=cfg.token_path,
+                        client_secrets_path=cfg.client_secrets_path,
+                    )
+                    for yid in yt_ids:
+                        try:
+                            if yt_client.delete_video(yid):
+                                deleted_youtube_ids.append(yid)
+                        except Exception as exc:
+                            youtube_errors.append(f"{yid}: {exc}")
+                except Exception as exc:
+                    youtube_errors.append(str(exc))
+
+        resp = jsonify(
+            {
+                "ok": True,
+                "vod_id": vod_id,
+                "deleted_by": admin_login,
+                "deleted_local_files": deleted_local_files,
+                "deleted_b2_objects": deleted_b2_objects,
+                "b2_error": b2_error,
+                "deleted_youtube_ids": deleted_youtube_ids,
+                "youtube_errors": youtube_errors,
+            }
+        )
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    @flask_app.get("/api/admin/status")
+    @require_admin
+    def admin_status() -> Response:
+        limit_raw = request.args.get("limit", "20")
+        try:
+            limit = max(1, min(100, int(limit_raw)))
+        except ValueError:
+            limit = 20
+
+        payload = {
+            "ok": True,
+            "site": cfg.site_meta(),
+            "counts": catalog_store.get_status_counts(),
+            "sync_requested": catalog_store.is_sync_requested(),
+            "staging_disk_free_bytes": _get_staging_free_bytes(cfg.staging_dir),
+            "pipeline_runs": catalog_store.list_pipeline_runs(limit=limit),
+        }
+        resp = jsonify(payload)
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    @flask_app.post("/api/admin/sync-request")
+    @require_admin
+    def admin_sync_request() -> Response:
+        requested_at = catalog_store.request_sync()
+        resp = jsonify(
+            {
+                "ok": True,
+                "sync_requested": True,
+                "requested_at": requested_at,
+            }
+        )
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    @flask_app.post("/api/admin/parts/<youtube_id>/privacy")
+    @require_admin
+    def admin_override_part_privacy(youtube_id: str) -> tuple[Response, int] | Response:
+        body = request.get_json(silent=True) or {}
+        new_state = body.get("state")
+        if new_state not in _ALLOWED_MANUAL_STATES:
+            return jsonify(
+                {
+                    "ok": False,
+                    "error": "invalid_state",
+                    "allowed": sorted(_ALLOWED_MANUAL_STATES),
+                }
+            ), 400
+
+        privacy_status = body.get("privacy_status")
+        if (
+            privacy_status is not None
+            and privacy_status not in _ALLOWED_PRIVACY_STATUSES
+        ):
+            return jsonify(
+                {
+                    "ok": False,
+                    "error": "invalid_privacy_status",
+                    "allowed": sorted(_ALLOWED_PRIVACY_STATUSES),
+                }
+            ), 400
+
+        if privacy_status is None:
+            privacy_status = "unlisted" if new_state == "ready" else "private"
+
+        updated = catalog_store.update_part_privacy_by_youtube_id(
+            youtube_id,
+            state=new_state,
+            privacy_status=privacy_status,
+        )
+        if not updated:
+            return jsonify({"ok": False, "error": "part_not_found"}), 404
+
+        try:
+            catalog_store.export_catalog(site_meta=cfg.site_meta())
+        except OSError:
+            pass
+
+        resp = jsonify(
+            {
+                "ok": True,
+                "youtube_id": youtube_id,
+                "state": new_state,
+                "privacy_status": privacy_status,
+            }
+        )
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    return flask_app
+
+
+class _LazyWSGIApp:
+    """Defer default Flask app creation until first WSGI call (avoids import-time DB I/O)."""
+
+    def __init__(self) -> None:
+        self._instance: Flask | None = None
+
+    def _get(self) -> Flask:
+        if self._instance is None:
+            self._instance = create_app()
+        return self._instance
+
+    def __call__(
+        self, environ: dict[str, Any], start_response: Callable[..., Any]
+    ) -> Any:
+        return self._get()(environ, start_response)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._get(), name)
+
+
+# Gunicorn entrypoint: `gunicorn vods_web.server:app`
+app = _LazyWSGIApp()

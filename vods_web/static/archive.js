@@ -1,0 +1,3374 @@
+/* ==========================================================================
+   tenzinvods.com — Minimal Cinema-Grey VOD Archive Frontend
+   ========================================================================== */
+
+(function () {
+  'use strict';
+
+  const state = {
+    catalog: null,
+    vods: [],
+    filteredVods: [],
+    activeVodId: null,
+    activePartIndex: 0,
+    viewMode: 'grid',
+    search: '',
+    monthFilter: null,
+    category: '',
+    statusFilter: 'all',
+    sort: 'newest',
+    youtubePlaylists: [],
+    ytSectionInView: false,
+    chatMode: (() => {
+      try {
+        const saved = localStorage.getItem('vods_chat_mode');
+        if (saved === 'side' || saved === 'off') return saved;
+      } catch (_) {}
+      return 'side';
+    })(),
+    chatComments: null,
+    chatVodId: null,
+    chatPartStartSec: 0,
+    chatDisplayOffsetSec: 0,
+    chatLastIdx: -2,
+    liveData: null,
+    isWatchingLive: false,
+    activeLiveChannel: null,
+    userSelectedVod: false,
+    isAdmin: false,
+    videoSource: 'hls',
+  };
+
+  const chatCache = new Map();
+  const thirdPartyEmotes = new Map();
+  let ytApiPromise = null;
+  let ytPlayer = null;
+  let hlsPlayer = null;
+  let activeVideoEl = null;
+  let skipToastTimer = null;
+  let chatPollTimer = null;
+  let liveVolumePollTimer = null;
+  let liveTwitchPlayer = null;
+  let chatRenderNonce = 0;
+  let liveChatWs = null;
+  let liveChatReconnectTimer = null;
+
+  const CHAT_FALLBACK_COLORS = [
+    '#FF6B6B', '#4ECDC4', '#FFD166', '#9B89FF',
+    '#F78C6B', '#66D9EF', '#A6E22E', '#FF85C0',
+    '#56CFE1', '#FFB703', '#C77DFF', '#80ED99',
+  ];
+
+  const el = {
+    body: document.body,
+    homeLink: document.getElementById('home-link'),
+    statVodCount: document.getElementById('stat-vod-count'),
+    statPartCount: document.getElementById('stat-part-count'),
+    statTotalDuration: document.getElementById('stat-total-duration'),
+    statUpdated: document.getElementById('stat-updated'),
+
+    deckSection: document.getElementById('deck-section'),
+    theaterStage: document.getElementById('theater-stage'),
+    chatSidebar: document.getElementById('chat-sidebar'),
+    chatSidebarList: document.getElementById('chat-sidebar-list'),
+    chatSidebarMeta: document.getElementById('chat-sidebar-meta'),
+    copyLinkBtn: document.getElementById('copy-link-btn'),
+    copyTimestampBtn: document.getElementById('copy-timestamp-btn'),
+    chatToggleBtn: document.getElementById('chat-toggle-btn'),
+    monitorReelIndicator: document.getElementById('monitor-reel-indicator'),
+    monitorViewport: document.getElementById('monitor-viewport'),
+
+    tapeSelectorPanel: document.getElementById('tape-selector-panel'),
+    tapeSelectorGrid: document.getElementById('tape-selector-grid'),
+
+    deckTitle: document.getElementById('deck-title'),
+    deckLinks: document.getElementById('deck-links'),
+    deckDate: document.getElementById('deck-date'),
+    deckGame: document.getElementById('deck-game'),
+    deckDuration: document.getElementById('deck-duration'),
+
+    viewGridBtn: document.getElementById('view-grid-btn'),
+    viewTableBtn: document.getElementById('view-table-btn'),
+    searchInput: document.getElementById('search-input'),
+    ytPlaylistsPanel: document.getElementById('yt-playlists-panel'),
+    ytPlaylistsList: document.getElementById('yt-playlists-list'),
+    monthFilter: document.getElementById('month-filter'),
+    categoryFilter: document.getElementById('category-filter'),
+    statusFilter: document.getElementById('status-filter'),
+    sortSelect: document.getElementById('sort-select'),
+
+    catalogState: document.getElementById('catalog-state'),
+    catalogGrid: document.getElementById('catalog-grid'),
+    catalogTableWrap: document.getElementById('catalog-table-wrap'),
+    catalogTableBody: document.getElementById('catalog-table-body'),
+  };
+
+  /* ------------------------------------------------------------------------
+     Formatting & Helpers
+     ------------------------------------------------------------------------ */
+
+  function formatTimecode(totalSeconds) {
+    const secs = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+    const h = Math.floor(secs / 3600);
+    const m = Math.floor((secs % 3600) / 60);
+    const s = secs % 60;
+    if (h > 0) {
+      return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    }
+    return `${m}:${String(s).padStart(2, '0')}`;
+  }
+
+  function formatFileSize(bytes) {
+    const n = Number(bytes) || 0;
+    if (n <= 0) return '';
+    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    let unit = 0;
+    let value = n;
+    while (value >= 1024 && unit < units.length - 1) {
+      value /= 1024;
+      unit += 1;
+    }
+    return unit === 0 ? `${Math.round(value)} ${units[unit]}` : `${value.toFixed(1)} ${units[unit]}`;
+  }
+
+  function formatDateISO(isoStr) {
+    if (!isoStr) return '';
+    const d = new Date(isoStr);
+    if (Number.isNaN(d.getTime())) return String(isoStr).slice(0, 10);
+    return d.toISOString().slice(0, 10);
+  }
+
+  function isUSVisitor() {
+    return ((el.body && el.body.dataset && el.body.dataset.country) || 'GB').toUpperCase() === 'US';
+  }
+
+  function formatDateShort(isoStr) {
+    if (!isoStr) return 'Unknown date';
+    const d = new Date(isoStr);
+    if (Number.isNaN(d.getTime())) return String(isoStr).slice(0, 10);
+    const dd = String(d.getDate()).padStart(2, '0');
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const yyyy = d.getFullYear();
+    return isUSVisitor() ? `${mm}/${dd}/${yyyy}` : `${dd}/${mm}/${yyyy}`;
+  }
+
+  function escapeHtml(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function getParts(vod) {
+    if (!vod || !Array.isArray(vod.parts)) return [];
+    return vod.parts.slice().sort((a, b) => (a.part_index || 0) - (b.part_index || 0));
+  }
+
+  // Site-timeline range for a YouTube part. The site plays the whole VOD as
+  // one HLS video (intro included), while the YouTube parts have the intro
+  // cut out: Part 1 therefore starts at the Skip Intro point on the site
+  // timeline, and the last part runs to the end of the video. Middle parts
+  // use their stored boundaries as-is.
+  function getPartSiteRange(vod, part, idx, parts) {
+    const introEndSec = Number(vod && vod.intro_end_sec) || 0;
+    let startSec = Number(part && part.start_sec) || 0;
+    let endSec = Number(part && part.end_sec) || 0;
+    if (!endSec && part) {
+      endSec = startSec + (Number(part.duration_sec) || 0);
+    }
+    if (idx === 0 && introEndSec > 5 && startSec < introEndSec) {
+      startSec = introEndSec;
+    }
+    const isLast = Array.isArray(parts) && parts.length > 0 && idx >= parts.length - 1;
+    if (isLast) {
+      const dur = Number(vod && vod.duration_sec) || 0;
+      if (dur > endSec) endSec = dur;
+    }
+    if (endSec < startSec) endSec = startSec;
+    return { startSec, endSec };
+  }
+
+  function getVodAvailability(vod) {
+    const parts = getParts(vod);
+    if (parts.length === 0) {
+      return { kind: 'queued', label: 'Processing', readyCount: 0, pendingCount: 1 };
+    }
+    const readyCount = parts.filter((p) => p.state === 'ready' && p.youtube_id).length;
+    const pendingCount = parts.length - readyCount;
+
+    if (readyCount === parts.length) {
+      return { kind: 'ready', label: 'Ready', readyCount, pendingCount: 0 };
+    }
+    if (readyCount > 0) {
+      return { kind: 'vault', label: `${readyCount}/${parts.length} Ready`, readyCount, pendingCount };
+    }
+    if (parts.some((p) => p.state === 'private_pending')) {
+      return { kind: 'vault', label: 'Pending Unlisted', readyCount, pendingCount };
+    }
+    return { kind: 'queued', label: 'Uploading', readyCount, pendingCount };
+  }
+
+  function parseInitialRoute() {
+    const dataVod = (el.body.dataset.initialVod || '').trim();
+    const pathMatch = window.location.pathname.match(/^\/vod\/([^/]+)\/?$/);
+    const vodId = dataVod || (pathMatch ? decodeURIComponent(pathMatch[1]) : null);
+    const params = new URLSearchParams(window.location.search);
+    const partParam = parseInt(params.get('part') || '1', 10);
+    const partIndex = Number.isFinite(partParam) && partParam >= 1 ? partParam - 1 : 0;
+    const tParam = parseFloat(params.get('t') || '');
+    const timestampSec = Number.isFinite(tParam) && tParam >= 0 ? tParam : null;
+    return { vodId, partIndex, timestampSec };
+  }
+
+  function syncUrl(vod, partIndex, replace) {
+    if (!vod) return;
+    const parts = getParts(vod);
+    const isMulti = parts.length > 1;
+    const basePath = `/vod/${encodeURIComponent(vod.vod_id)}`;
+    const nextUrl = isMulti ? `${basePath}?part=${partIndex + 1}` : basePath;
+    if (window.location.pathname + window.location.search !== nextUrl) {
+      const fn = replace ? window.history.replaceState : window.history.pushState;
+      fn.call(window.history, { vodId: vod.vod_id, partIndex }, '', nextUrl);
+    }
+    const siteTitle = (state.catalog && state.catalog.site && state.catalog.site.title) || 'VOD Archive';
+    document.title = vod.title ? `${vod.title} — ${siteTitle}` : siteTitle;
+  }
+
+  /* ------------------------------------------------------------------------
+     Stats & Filters
+     ------------------------------------------------------------------------ */
+
+  function renderStats() {
+    const vods = state.vods;
+    const totalSec = vods.reduce((acc, v) => acc + (Number(v.duration_sec) || 0), 0);
+    const totalHours = Math.round(totalSec / 3600);
+
+    if (el.statVodCount) el.statVodCount.textContent = `${vods.length} ${vods.length === 1 ? 'stream' : 'streams'}`;
+    if (el.statTotalDuration) el.statTotalDuration.textContent = totalHours > 0 ? `${totalHours}h archived` : formatTimecode(totalSec);
+  }
+
+  function formatChapterTs(seconds) {
+    const total = Math.max(0, Math.round(Number(seconds) || 0));
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    const pad = (n) => String(n).padStart(2, '0');
+    return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+  }
+
+  function getVodSiteChapters(vod) {
+    const raw = Array.isArray(vod && vod.chapters) ? vod.chapters : [];
+    if (!raw.length) return [];
+    const offset = Number(vod && vod.chat_offset_sec) || 0;
+    const cleaned = [];
+    raw.forEach((ch) => {
+      if (!ch || typeof ch !== 'object') return;
+      const title = String(ch.title || '').trim();
+      if (!title) return;
+      const startSec = Math.max(0, (Number(ch.start_sec) || 0) - offset);
+      const endSec = Math.max(startSec, (Number(ch.end_sec) || startSec) - offset);
+      cleaned.push({ startSec, endSec, title });
+    });
+    if (!cleaned.length) return [];
+    cleaned.sort((a, b) => a.startSec - b.startSec);
+
+    const merged = [{ ...cleaned[0] }];
+    for (let i = 1; i < cleaned.length; i += 1) {
+      const cur = cleaned[i];
+      const prev = merged[merged.length - 1];
+      if (cur.title.toLowerCase() === prev.title.toLowerCase()) {
+        prev.endSec = Math.max(prev.endSec, cur.endSec);
+      } else {
+        merged.push({ ...cur });
+      }
+    }
+    const filtered =
+      merged.length > 1
+        ? merged.filter((ch) => ch.endSec - ch.startSec >= 10 || ch.endSec === ch.startSec)
+        : merged;
+    const out = filtered.length ? filtered : merged;
+    out[0].startSec = 0;
+    return out;
+  }
+
+  function jumpToVodTimestamp(vodId, targetSec) {
+    const sec = Math.max(0, Number(targetSec) || 0);
+    if (!state.isWatchingLive && String(state.activeVodId) === String(vodId) && activeVideoEl) {
+      try {
+        activeVideoEl.currentTime = sec;
+        const p = activeVideoEl.play();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      } catch (_) {}
+      renderChatAtTime(state.chatPartStartSec + sec);
+      flushActiveVodProgress();
+      if (el.deckSection) {
+        el.deckSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+      return;
+    }
+    selectVod(vodId, 0, {
+      scrollToDeck: true,
+      userInitiated: true,
+      timestampSec: sec,
+    });
+  }
+
+  function populateCategoryFilter() {
+    const catSet = new Set();
+    state.vods.forEach((v) => {
+      if (v && v.game && v.game.trim()) catSet.add(v.game.trim());
+      getVodSiteChapters(v).forEach((ch) => {
+        if (ch.title) catSet.add(ch.title);
+      });
+    });
+    const categories = Array.from(catSet).sort((a, b) => a.localeCompare(b));
+
+    const current = el.categoryFilter.value;
+    el.categoryFilter.innerHTML = '<option value="">All Categories</option>';
+    categories.forEach((cat) => {
+      const opt = document.createElement('option');
+      opt.value = cat;
+      opt.textContent = cat;
+      el.categoryFilter.appendChild(opt);
+    });
+    if (categories.includes(current)) {
+      el.categoryFilter.value = current;
+    }
+  }
+
+  const MONTH_NAMES = [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December',
+  ];
+
+  function getVodMonthKey(vod) {
+    if (!vod || !vod.uploaded_at) return '';
+    const d = new Date(vod.uploaded_at);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toISOString().slice(0, 7);
+  }
+
+  function getAvailableMonthKeys() {
+    return Array.from(new Set(state.vods.map(getVodMonthKey).filter(Boolean)))
+      .sort()
+      .reverse();
+  }
+
+  function formatMonthLabel(monthKey) {
+    const parts = String(monthKey || '').split('-');
+    const year = parts[0] || '';
+    const monthName = MONTH_NAMES[(Number(parts[1]) || 0) - 1];
+    return monthName && year ? `${monthName} ${year}` : String(monthKey || '');
+  }
+
+  function defaultMonthKey() {
+    const currentKey = new Date().toISOString().slice(0, 7);
+    return getAvailableMonthKeys().includes(currentKey) ? currentKey : '';
+  }
+
+  function populateMonthFilter() {
+    if (!el.monthFilter) return;
+    const months = getAvailableMonthKeys();
+
+    // state.monthFilter === null means "not chosen yet": default to the
+    // current month. Once the user picks (including All Months), preserve
+    // that choice across catalog reloads.
+    let desired = state.monthFilter;
+    if (desired === null || desired === undefined) {
+      desired = defaultMonthKey();
+    } else if (desired && !months.includes(desired)) {
+      desired = '';
+    }
+
+    el.monthFilter.innerHTML = '<option value="">All Months</option>';
+    months.forEach((monthKey) => {
+      const opt = document.createElement('option');
+      opt.value = monthKey;
+      opt.textContent = formatMonthLabel(monthKey);
+      el.monthFilter.appendChild(opt);
+    });
+
+    state.monthFilter = desired;
+    el.monthFilter.value = desired;
+  }
+
+  async function loadYouTubePlaylists() {
+    try {
+      const resp = await fetch('/api/youtube-playlists', {
+        headers: { Accept: 'application/json' },
+        cache: 'no-store',
+      });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      const list = Array.isArray(data && data.playlists) ? data.playlists : [];
+      state.youtubePlaylists = list
+        .filter((p) => p && p.url)
+        .slice(0, 12);
+    } catch (_) {
+      state.youtubePlaylists = [];
+    }
+    renderYouTubePlaylistsPanel();
+  }
+
+  function updateYouTubePlaylistsPanelVisibility() {
+    const section = document.querySelector('.catalog-section');
+    if (!section) return;
+    const rect = section.getBoundingClientRect();
+    const next = rect.top <= window.innerHeight * 0.6 && rect.bottom > 0;
+    if (next !== state.ytSectionInView) {
+      state.ytSectionInView = next;
+      renderYouTubePlaylistsPanel();
+    }
+  }
+
+  function renderYouTubePlaylistsPanel() {
+    if (!el.ytPlaylistsPanel || !el.ytPlaylistsList) return;
+    const items = state.youtubePlaylists || [];
+    if (!items.length) {
+      el.ytPlaylistsPanel.hidden = true;
+      el.ytPlaylistsPanel.classList.remove('is-in-view');
+      el.ytPlaylistsList.innerHTML = '';
+      return;
+    }
+    el.ytPlaylistsPanel.hidden = false;
+    el.ytPlaylistsPanel.classList.toggle('is-in-view', Boolean(state.ytSectionInView));
+    el.ytPlaylistsList.innerHTML = items
+      .map(
+        (p) =>
+          `<a class="yt-playlist-btn" href="${escapeHtml(p.url)}" target="_blank" rel="noopener noreferrer"><span>${escapeHtml(formatMonthLabel(p.month) || p.title)}</span><span aria-hidden="true">↗</span></a>`
+      )
+      .join('');
+  }
+
+  function applyFiltersAndRender() {
+    const q = state.search.trim().toLowerCase();
+    const month = state.monthFilter || '';
+    const cat = state.category;
+    const status = state.statusFilter;
+
+    let list = state.vods.filter((vod) => {
+      if (month && getVodMonthKey(vod) !== month) return false;
+
+      if (cat) {
+        const vodCats = getVodSiteChapters(vod).map((c) => c.title);
+        if ((vod.game || '') !== cat && !vodCats.includes(cat)) return false;
+      }
+
+      if (status !== 'all') {
+        const avail = getVodAvailability(vod);
+        if (status === 'ready' && avail.readyCount === 0) return false;
+        if (status === 'vault' && avail.pendingCount === 0) return false;
+      }
+
+      if (q) {
+        const haystack = [
+          vod.title || '',
+          vod.game || '',
+          ...getVodSiteChapters(vod).map((c) => c.title),
+          vod.vod_id || '',
+          formatDateISO(vod.uploaded_at),
+          formatDateShort(vod.uploaded_at),
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    });
+
+    if (state.sort === 'oldest') {
+      list = list.slice().sort((a, b) => String(a.uploaded_at || '').localeCompare(String(b.uploaded_at || '')));
+    } else if (state.sort === 'longest') {
+      list = list.slice().sort((a, b) => (Number(b.duration_sec) || 0) - (Number(a.duration_sec) || 0));
+    } else {
+      list = list.slice().sort((a, b) => String(b.uploaded_at || '').localeCompare(String(a.uploaded_at || '')));
+    }
+
+    state.filteredVods = list;
+    renderCatalogViews();
+  }
+
+  /* ------------------------------------------------------------------------
+     Active Player Rendering
+     ------------------------------------------------------------------------ */
+
+  function selectVod(vodId, partIndex, opts) {
+    const options = opts || {};
+    const vod = state.vods.find((v) => String(v.vod_id) === String(vodId));
+    if (!vod) return;
+
+    const parts = getParts(vod);
+    let requestedIndex = partIndex;
+    if (!options.explicitPart && (!Number.isFinite(requestedIndex) || requestedIndex === 0) && !vod.hls_url) {
+      const saved = getSavedPlayback(vod.vod_id);
+      if (saved && Number.isFinite(saved.part) && saved.part > 0 && saved.part < parts.length) {
+        requestedIndex = saved.part;
+      }
+    }
+    // Shared ?t= timestamp links: for YouTube-part playback, pick the
+    // part containing the moment (HLS uses the timestamp directly).
+    if (Number.isFinite(options.timestampSec) && !vod.hls_url && parts.length) {
+      const tSec = options.timestampSec;
+      let tsIndex = parts.findIndex(
+        (p) => tSec >= (Number(p.start_sec) || 0) && tSec < (Number(p.end_sec) || 0)
+      );
+      if (tsIndex < 0) {
+        tsIndex = tSec < (Number(parts[0].start_sec) || 0) ? 0 : parts.length - 1;
+      }
+      requestedIndex = tsIndex;
+    }
+    let safeIndex = Number.isFinite(requestedIndex) ? requestedIndex : 0;
+    if (safeIndex < 0 || safeIndex >= parts.length) {
+      safeIndex = 0;
+    }
+
+    state.isWatchingLive = false;
+    state.activeLiveChannel = null;
+    if (el.theaterStage) el.theaterStage.classList.remove('is-live-stream');
+    disconnectLiveChatWs();
+    if (options.userInitiated) {
+      state.userSelectedVod = true;
+    }
+    if (el.chatSidebar) {
+      el.chatSidebar.classList.remove('is-live-chat');
+    }
+    if (el.chatSidebarList) {
+      el.chatSidebarList.classList.remove('is-live-embed');
+    }
+
+    state.activeVodId = vod.vod_id;
+    state.activePartIndex = safeIndex;
+
+    renderDeck(vod, safeIndex, options);
+    renderCatalogViews();
+
+    if (!options.skipUrlSync) {
+      syncUrl(vod, safeIndex, Boolean(options.replaceUrl));
+    }
+    if (options.scrollToDeck) {
+      el.deckSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }
+
+  function renderDeck(vod, partIndex, opts) {
+    el.deckSection.hidden = false;
+    if (el.copyTimestampBtn) el.copyTimestampBtn.hidden = false;
+
+    const parts = getParts(vod);
+    const isMultiPart = parts.length > 1;
+    const activePart = parts[partIndex] || null;
+
+    el.deckTitle.textContent = vod.title || `Stream ${vod.vod_id}`;
+    el.deckDate.textContent = formatDateShort(vod.uploaded_at);
+    el.deckGame.textContent = vod.game || 'Stream';
+    el.deckDuration.textContent = formatTimecode(vod.duration_sec);
+
+    if (isMultiPart && activePart) {
+      el.monitorReelIndicator.hidden = false;
+      el.monitorReelIndicator.textContent = `Part ${partIndex + 1} of ${parts.length}`;
+    } else {
+      el.monitorReelIndicator.hidden = true;
+      el.monitorReelIndicator.textContent = '';
+    }
+
+    const hasHls = Boolean(vod.hls_url);
+    const hasReadyYt = parts.some((p) => p.state === 'ready' && p.youtube_id);
+    const useHls = hasHls;
+
+    renderMonitorViewport(vod, activePart, partIndex, isMultiPart, useHls, opts || {});
+
+    if (isMultiPart && !useHls) {
+      el.tapeSelectorPanel.hidden = false;
+      el.tapeSelectorGrid.innerHTML = '';
+
+      parts.forEach((part, idx) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `part-btn${idx === partIndex ? ' is-active' : ''}`;
+        btn.setAttribute('role', 'tab');
+        btn.setAttribute('aria-selected', idx === partIndex ? 'true' : 'false');
+
+        const siteRange = getPartSiteRange(vod, part, idx, parts);
+        const startTc = formatTimecode(siteRange.startSec);
+        const endTc = formatTimecode(siteRange.endSec);
+
+        btn.innerHTML = `
+          <span>Part ${idx + 1}</span>
+          <span class="part-btn-time">${startTc}–${endTc}</span>
+        `;
+
+        btn.addEventListener('click', () => {
+          selectVod(vod.vod_id, idx, { replaceUrl: false });
+        });
+
+        el.tapeSelectorGrid.appendChild(btn);
+      });
+    } else {
+      el.tapeSelectorPanel.hidden = true;
+      el.tapeSelectorGrid.innerHTML = '';
+    }
+
+    const linksHtml = [];
+    if (activePart && activePart.state === 'ready' && activePart.youtube_id) {
+      const ytUrl = activePart.youtube_url || `https://www.youtube.com/watch?v=${encodeURIComponent(activePart.youtube_id)}`;
+      linksHtml.push(
+        `<a class="btn-subtle" href="${escapeHtml(ytUrl)}" target="_blank" rel="noopener noreferrer">YouTube &nearr;</a>`
+      );
+    }
+    if (vod.twitch_url) {
+      linksHtml.push(
+        `<a class="btn-subtle" href="${escapeHtml(vod.twitch_url)}" target="_blank" rel="noopener noreferrer">Twitch &nearr;</a>`
+      );
+    }
+    if (vod.hls_url) {
+      const dlUrl = `/api/vods/${encodeURIComponent(vod.vod_id)}/download`;
+      linksHtml.push(
+        `<a class="btn-subtle" href="${dlUrl}" download>Download MP4</a>`
+      );
+    }
+    if (state.isAdmin) {
+      linksHtml.push(
+        `<button type="button" class="btn-subtle btn-subtle--danger js-delete-vod-btn" data-vod-id="${escapeHtml(vod.vod_id)}">Delete</button>`
+      );
+    }
+    el.deckLinks.innerHTML = linksHtml.join('');
+    el.deckLinks.querySelectorAll('.js-delete-vod-btn').forEach((btn) => {
+      btn.addEventListener('click', () => openDeleteVodModal(vod));
+    });
+  }
+
+  /* ------------------------------------------------------------------------
+     Synced Bottom-Left Twitch Chat Overlay (YouTube IFrame Player API)
+     ------------------------------------------------------------------------ */
+
+  function ensureYouTubeIframeApi() {
+    if (window.YT && typeof window.YT.Player === 'function') {
+      return Promise.resolve(window.YT);
+    }
+    if (ytApiPromise) return ytApiPromise;
+    ytApiPromise = new Promise((resolve) => {
+      const prevReady = window.onYouTubeIframeAPIReady;
+      window.onYouTubeIframeAPIReady = () => {
+        if (typeof prevReady === 'function') {
+          try { prevReady(); } catch (_) {}
+        }
+        resolve(window.YT);
+      };
+      const tag = document.createElement('script');
+      tag.src = 'https://www.youtube.com/iframe_api';
+      tag.async = true;
+      document.head.appendChild(tag);
+    });
+    return ytApiPromise;
+  }
+
+  const VOLUME_STORAGE_KEY = 'vods_player_volume_v1';
+  const spriteCache = new Map();
+
+  function getSavedVolume() {
+    try {
+      const raw = localStorage.getItem(VOLUME_STORAGE_KEY);
+      if (!raw) return { volume: 1.0, muted: false, lastVolume: 1.0 };
+      const p = JSON.parse(raw);
+      const v = typeof p.volume === 'number' ? Math.min(1, Math.max(0, p.volume)) : 1.0;
+      const lv = typeof p.lastVolume === 'number' ? Math.min(1, Math.max(0, p.lastVolume)) : v;
+      return { volume: v, muted: Boolean(p.muted), lastVolume: lv > 0 ? lv : v };
+    } catch (_) {
+      return { volume: 1.0, muted: false, lastVolume: 1.0 };
+    }
+  }
+
+  function saveVolumeSetting(volume, muted) {
+    try {
+      const v = Math.min(1, Math.max(0, Number(volume)));
+      const safe = Number.isFinite(v) ? v : 1.0;
+      const prev = getSavedVolume();
+      // Remember the last non-zero level so unmuting after dragging the
+      // slider to 0 (or muting in an embedded player) restores it instead
+      // of jumping to a fixed default.
+      const lastVolume = safe > 0 ? safe : prev.lastVolume || prev.volume || 1.0;
+      const next = JSON.stringify({ volume: safe, muted: Boolean(muted), lastVolume });
+      if (localStorage.getItem(VOLUME_STORAGE_KEY) === next) return;
+      localStorage.setItem(VOLUME_STORAGE_KEY, next);
+    } catch (_) {}
+  }
+
+  const LIVE_UNMUTED_STORAGE_KEY = 'vods_live_unmuted_v1';
+
+  // Set only after real unmuted live playback is observed (poll below).
+  // Chrome's sticky activation resets every fresh visit, so this flag
+  // is how returning viewers who previously unmuted get sound-on
+  // autoplay again (high-MEI regulars) instead of a silent mount.
+  function getLiveUnmutedFlag() {
+    try {
+      return localStorage.getItem(LIVE_UNMUTED_STORAGE_KEY) === '1';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function setLiveUnmutedFlag(v) {
+    try {
+      if (v) localStorage.setItem(LIVE_UNMUTED_STORAGE_KEY, '1');
+      else localStorage.removeItem(LIVE_UNMUTED_STORAGE_KEY);
+    } catch (_) {}
+  }
+
+  async function copyTextToClipboard(text) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch (_) {}
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return ok;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async function copyCurrentTimestampLink() {
+    if (state.isWatchingLive || !state.activeVodId) return false;
+    let tSec = null;
+    if (activeVideoEl) {
+      tSec = Math.floor(Number(activeVideoEl.currentTime) || 0);
+    } else if (ytPlayer && typeof ytPlayer.getCurrentTime === 'function') {
+      try {
+        const vodNow = state.vods.find((v) => String(v.vod_id) === String(state.activeVodId));
+        const partsNow = getParts(vodNow);
+        const partNow = partsNow[state.activePartIndex] || null;
+        tSec = Math.floor(
+          (Number(partNow && partNow.start_sec) || 0) + (Number(ytPlayer.getCurrentTime()) || 0)
+        );
+      } catch (_) {
+        return false;
+      }
+    }
+    if (tSec === null || !Number.isFinite(tSec) || tSec < 0) return false;
+    const url = `${window.location.origin}/vod/${encodeURIComponent(state.activeVodId)}?t=${tSec}`;
+    const copied = await copyTextToClipboard(url);
+    if (copied) flashSkipToast(`Timestamp ${formatTimecode(tSec)} copied`);
+    return copied;
+  }
+
+  async function loadVodSprites(vodId) {
+    const key = String(vodId || '');
+    if (!key) return null;
+    if (spriteCache.has(key)) return spriteCache.get(key);
+    try {
+      const resp = await fetch(`/api/vods/${encodeURIComponent(key)}/sprites`, {
+        headers: { Accept: 'application/json' },
+      });
+      if (!resp.ok) {
+        spriteCache.set(key, null);
+        return null;
+      }
+      const data = await resp.json();
+      const valid = data && data.ok && Array.isArray(data.sheets) && data.sheets.length > 0 ? data : null;
+      spriteCache.set(key, valid);
+      return valid;
+    } catch (_) {
+      spriteCache.set(key, null);
+      return null;
+    }
+  }
+
+  const PLAYBACK_STORAGE_KEY = 'vods_playback_progress_v1';
+
+  function readPlaybackMap() {
+    try {
+      const raw = localStorage.getItem(PLAYBACK_STORAGE_KEY);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function writePlaybackMap(map) {
+    try {
+      const entries = Object.entries(map || {})
+        .filter(([, v]) => v && typeof v.t === 'number')
+        .sort((a, b) => (Number(b[1].ts) || 0) - (Number(a[1].ts) || 0))
+        .slice(0, 100);
+      localStorage.setItem(PLAYBACK_STORAGE_KEY, JSON.stringify(Object.fromEntries(entries)));
+    } catch (_) {}
+  }
+
+  function getSavedPlayback(vodId) {
+    if (!vodId) return null;
+    const entry = readPlaybackMap()[String(vodId)];
+    if (!entry || typeof entry.t !== 'number' || entry.t < 8) return null;
+    return entry;
+  }
+
+  function clearSavedPlayback(vodId) {
+    if (!vodId) return;
+    const map = readPlaybackMap();
+    const key = String(vodId);
+    if (key in map) {
+      delete map[key];
+      writePlaybackMap(map);
+    }
+  }
+
+  function savePlaybackPosition(vodId, timeSec, durationSec, partIndex) {
+    if (!vodId || state.isWatchingLive) return;
+    const t = Number(timeSec) || 0;
+    const dur = Number(durationSec) || 0;
+    if (t < 8) return;
+    if (dur > 60 && t >= dur - 35) {
+      clearSavedPlayback(vodId);
+      return;
+    }
+    const map = readPlaybackMap();
+    map[String(vodId)] = {
+      t: Math.floor(t),
+      dur: Math.floor(dur),
+      part: Number(partIndex) || 0,
+      ts: Date.now(),
+    };
+    writePlaybackMap(map);
+  }
+
+  function flushActiveVodProgress() {
+    if (state.isWatchingLive || !state.activeVodId) return;
+    const vod = state.vods.find((v) => String(v.vod_id) === String(state.activeVodId));
+    const fallbackDur = Number(vod && vod.duration_sec) || 0;
+    if (activeVideoEl) {
+      const t = Number(activeVideoEl.currentTime) || 0;
+      const d = Number(activeVideoEl.duration) || fallbackDur;
+      savePlaybackPosition(state.activeVodId, t, d, state.activePartIndex);
+    } else if (ytPlayer && typeof ytPlayer.getCurrentTime === 'function') {
+      try {
+        const t = Number(ytPlayer.getCurrentTime()) || 0;
+        const d = (typeof ytPlayer.getDuration === 'function' ? Number(ytPlayer.getDuration()) : 0) || fallbackDur;
+        savePlaybackPosition(state.activeVodId, t, d, state.activePartIndex);
+      } catch (_) {}
+    }
+  }
+
+  function flashSkipToast(label) {
+    const toast = el.monitorViewport ? el.monitorViewport.querySelector('.player-skip-toast') : null;
+    if (!toast) return;
+    toast.textContent = label;
+    toast.classList.add('is-visible');
+    if (skipToastTimer) clearTimeout(skipToastTimer);
+    skipToastTimer = setTimeout(() => {
+      toast.classList.remove('is-visible');
+    }, 550);
+  }
+
+  function skipActiveVodBy(deltaSec) {
+    if (state.isWatchingLive || !state.activeVodId) return false;
+    const delta = Number(deltaSec) || 0;
+    if (!delta) return false;
+
+    if (activeVideoEl) {
+      const cur = Number(activeVideoEl.currentTime) || 0;
+      const dur = Number(activeVideoEl.duration);
+      let next = Math.max(0, cur + delta);
+      if (Number.isFinite(dur) && dur > 0) {
+        next = Math.min(dur, next);
+      }
+      activeVideoEl.currentTime = next;
+      renderChatAtTime(state.chatPartStartSec + next);
+      flushActiveVodProgress();
+      flashSkipToast(delta > 0 ? `+${delta}s` : `${delta}s`);
+      return true;
+    }
+
+    if (ytPlayer && typeof ytPlayer.getCurrentTime === 'function' && typeof ytPlayer.seekTo === 'function') {
+      try {
+        const cur = Number(ytPlayer.getCurrentTime()) || 0;
+        const dur = typeof ytPlayer.getDuration === 'function' ? Number(ytPlayer.getDuration()) : 0;
+        let next = Math.max(0, cur + delta);
+        if (Number.isFinite(dur) && dur > 0) {
+          next = Math.min(dur, next);
+        }
+        ytPlayer.seekTo(next, true);
+        renderChatAtTime(state.chatPartStartSec + next);
+        flushActiveVodProgress();
+        flashSkipToast(delta > 0 ? `+${delta}s` : `${delta}s`);
+        return true;
+      } catch (_) {}
+    }
+    return false;
+  }
+
+  function destroyChatPlayer() {
+    flushActiveVodProgress();
+    activeVideoEl = null;
+    if (chatPollTimer) {
+      clearInterval(chatPollTimer);
+      chatPollTimer = null;
+    }
+    if (liveVolumePollTimer) {
+      clearInterval(liveVolumePollTimer);
+      liveVolumePollTimer = null;
+    }
+    if (liveTwitchPlayer) {
+      try {
+        if (typeof liveTwitchPlayer.destroy === 'function') liveTwitchPlayer.destroy();
+      } catch (_) {}
+      liveTwitchPlayer = null;
+    }
+    if (ytPlayer) {
+      try { ytPlayer.destroy(); } catch (_) {}
+      ytPlayer = null;
+    }
+    if (hlsPlayer) {
+      try { hlsPlayer.destroy(); } catch (_) {}
+      hlsPlayer = null;
+    }
+    state.chatLastIdx = -2;
+  }
+
+  function updateChatToggleUi() {
+    if (el.theaterStage) {
+      el.theaterStage.classList.toggle('is-live-stream', Boolean(state.isWatchingLive));
+    }
+    if (state.isWatchingLive) {
+      const showLiveSide = state.chatMode !== 'off';
+      if (el.chatToggleBtn) {
+        el.chatToggleBtn.hidden = false;
+        el.chatToggleBtn.classList.toggle('is-active', showLiveSide);
+        el.chatToggleBtn.textContent = showLiveSide ? 'Chat: On' : 'Chat: Off';
+      }
+      if (el.theaterStage) {
+        el.theaterStage.classList.toggle('is-chat-hidden', !showLiveSide);
+      }
+      if (el.chatSidebar) {
+        el.chatSidebar.hidden = !showLiveSide;
+      }
+      if (el.chatSidebarMeta) {
+        el.chatSidebarMeta.textContent = 'LIVE';
+      }
+      return;
+    }
+
+    const hasChat = Array.isArray(state.chatComments) && state.chatComments.length > 0;
+    const showSide = hasChat && state.chatMode !== 'off';
+
+    if (el.chatToggleBtn) {
+      el.chatToggleBtn.hidden = !hasChat;
+      el.chatToggleBtn.classList.toggle('is-active', showSide);
+      el.chatToggleBtn.textContent = showSide ? 'Chat: On' : 'Chat: Off';
+    }
+
+    if (el.theaterStage) {
+      el.theaterStage.classList.toggle('is-chat-hidden', !showSide);
+    }
+    if (el.chatSidebar) {
+      el.chatSidebar.hidden = !showSide;
+    }
+    if (el.chatSidebarMeta && hasChat) {
+      el.chatSidebarMeta.textContent = `${state.chatComments.length.toLocaleString()} msgs`;
+    }
+  }
+
+  function pickChatColor(name, rawColor) {
+    if (rawColor && /^#[0-9a-fA-F]{6}$/.test(rawColor)) {
+      const r = parseInt(rawColor.slice(1, 3), 16);
+      const g = parseInt(rawColor.slice(3, 5), 16);
+      const b = parseInt(rawColor.slice(5, 7), 16);
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      if (lum >= 75) return rawColor;
+    }
+    let hash = 0;
+    const str = String(name || '');
+    for (let i = 0; i < str.length; i += 1) {
+      hash = ((hash << 5) - hash + str.charCodeAt(i)) | 0;
+    }
+    return CHAT_FALLBACK_COLORS[Math.abs(hash) % CHAT_FALLBACK_COLORS.length];
+  }
+
+  function findLastCommentIndexAt(comments, targetSec) {
+    let lo = 0;
+    let hi = comments.length - 1;
+    let ans = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (comments[mid][0] <= targetSec) {
+        ans = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return ans;
+  }
+
+  function renderTextWithThirdPartyEmotes(text) {
+    const raw = String(text || '');
+    if (!raw || thirdPartyEmotes.size === 0) {
+      return escapeHtml(raw);
+    }
+    const tokens = raw.split(/(\s+)/);
+    const out = [];
+    for (let i = 0; i < tokens.length; i += 1) {
+      const tok = tokens[i];
+      if (!tok) continue;
+      const emoteUrl = thirdPartyEmotes.get(tok);
+      if (emoteUrl) {
+        const safeName = escapeHtml(tok);
+        out.push(
+          `<img class="chat-emote" src="${escapeHtml(emoteUrl)}" alt="${safeName}" title="${safeName}" loading="lazy">`
+        );
+      } else {
+        out.push(escapeHtml(tok));
+      }
+    }
+    return out.join('');
+  }
+
+  async function loadThirdPartyEmotes() {
+    try {
+      const resp = await fetch('/api/emotes', {
+        headers: { Accept: 'application/json' },
+      });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      const map = data && data.emotes;
+      if (!map || typeof map !== 'object') return;
+      Object.entries(map).forEach(([name, url]) => {
+        if (name && url) thirdPartyEmotes.set(name, url);
+      });
+      // Re-render current VOD chat window if already active so 7TV emotes appear immediately
+      if (!state.isWatchingLive && state.chatComments && state.chatMode !== 'off') {
+        state.chatLastIdx = -2;
+        let t = state.chatPartStartSec;
+        if (activeVideoEl) {
+          t = state.chatPartStartSec + (Number(activeVideoEl.currentTime) || 0);
+        } else if (ytPlayer && typeof ytPlayer.getCurrentTime === 'function') {
+          try { t = state.chatPartStartSec + (Number(ytPlayer.getCurrentTime()) || 0); } catch (_) {}
+        }
+        renderChatAtTime(t);
+      }
+    } catch (_) {}
+  }
+
+  function buildChatRowsHtml(comments, startIdx, endIdx, includeTimestamp) {
+    const rows = [];
+    for (let i = startIdx; i <= endIdx; i += 1) {
+      const entry = comments[i];
+      const displayTs = Math.max(0, (Number(entry[0]) || 0) - (Number(state.chatDisplayOffsetSec) || 0));
+      const ts = includeTimestamp ? `<span class="chat-ts">${formatTimecode(displayTs)}</span>` : '';
+      const name = entry[1] || 'Anonymous';
+      const color = pickChatColor(name, entry[2]);
+      const frags = Array.isArray(entry[3]) ? entry[3] : [];
+      const bodyParts = [];
+
+      for (let j = 0; j < frags.length; j += 1) {
+        const f = frags[j];
+        if (Array.isArray(f)) {
+          const emoteId = encodeURIComponent(String(f[0] || ''));
+          const alt = escapeHtml(String(f[1] || ''));
+          bodyParts.push(
+            `<img class="chat-emote" src="https://static-cdn.jtvnw.net/emoticons/v2/${emoteId}/default/dark/1.0" alt="${alt}" title="${alt}" loading="lazy">`
+          );
+        } else {
+          bodyParts.push(renderTextWithThirdPartyEmotes(String(f)));
+        }
+      }
+
+      rows.push(
+        `<p class="chat-msg">${ts}<span class="chat-user" style="color:${color}">${escapeHtml(name)}:</span><span class="chat-text">${bodyParts.join('')}</span></p>`
+      );
+    }
+    return rows.join('');
+  }
+
+  function renderChatAtTime(vodTimeSec) {
+    const comments = state.chatComments;
+    if (!comments || !comments.length) return;
+    if (state.chatMode === 'off') return;
+
+    const idx = findLastCommentIndexAt(comments, vodTimeSec);
+    if (idx === state.chatLastIdx) return;
+    state.chatLastIdx = idx;
+
+    if (state.chatMode === 'side' && el.chatSidebarList) {
+      if (idx < 0) {
+        el.chatSidebarList.innerHTML = '<div class="chat-sidebar-empty">Chat messages will appear as the stream plays.</div>';
+        return;
+      }
+      const startIdx = Math.max(0, idx - 59);
+      el.chatSidebarList.innerHTML = buildChatRowsHtml(comments, startIdx, idx, true);
+      el.chatSidebarList.scrollTop = el.chatSidebarList.scrollHeight;
+      return;
+    }
+
+    const listEl = document.getElementById('chat-overlay-list');
+    const overlayEl = document.getElementById('chat-overlay');
+    if (!listEl || !overlayEl) return;
+
+    if (idx < 0) {
+      listEl.innerHTML = '';
+      overlayEl.hidden = true;
+      return;
+    }
+
+    overlayEl.hidden = false;
+    const startIdx = Math.max(0, idx - 13);
+    listEl.innerHTML = buildChatRowsHtml(comments, startIdx, idx, false);
+  }
+
+  async function loadVodChat(vodId) {
+    const key = String(vodId);
+    if (chatCache.has(key)) {
+      return chatCache.get(key);
+    }
+    try {
+      const resp = await fetch(`/api/vods/${encodeURIComponent(key)}/chat`, {
+        headers: { Accept: 'application/json' },
+      });
+      if (!resp.ok) {
+        chatCache.set(key, null);
+        return null;
+      }
+      const data = await resp.json();
+      const comments = Array.isArray(data && data.comments) ? data.comments : [];
+      chatCache.set(key, comments.length ? comments : null);
+      return comments.length ? comments : null;
+    } catch (_) {
+      chatCache.set(key, null);
+      return null;
+    }
+  }
+
+  function startChatSyncLoop() {
+    if (chatPollTimer) clearInterval(chatPollTimer);
+    chatPollTimer = setInterval(() => {
+      if (!ytPlayer || typeof ytPlayer.getCurrentTime !== 'function') return;
+      try {
+        const t = Number(ytPlayer.getCurrentTime()) || 0;
+        renderChatAtTime(state.chatPartStartSec + t);
+        flushActiveVodProgress();
+      } catch (_) {}
+      // YouTube has no volumechange event we can hook: poll its volume so
+      // changes made in the embedded player's own controls are cached to
+      // localStorage too (restore happens in onReady). saveVolumeSetting
+      // dedupes unchanged values.
+      try {
+        if (typeof ytPlayer.getVolume === 'function' && typeof ytPlayer.isMuted === 'function') {
+          const v = Number(ytPlayer.getVolume());
+          if (Number.isFinite(v)) saveVolumeSetting(v / 100, Boolean(ytPlayer.isMuted()));
+        }
+      } catch (_) {}
+    }, 250);
+  }
+
+  async function initChatForActivePlayer(vod, activePart, iframeId, nonce, timestampSec) {
+    const chatOffset = Number(vod && vod.chat_offset_sec) || 0;
+    state.chatVodId = String(vod.vod_id);
+    state.chatPartStartSec = (Number(activePart.start_sec) || 0) + chatOffset;
+    state.chatDisplayOffsetSec = chatOffset;
+    state.chatComments = null;
+    state.chatLastIdx = -2;
+    updateChatToggleUi();
+
+    const saved = getSavedPlayback(vod.vod_id);
+    const resumeTarget =
+      Number.isFinite(timestampSec) && timestampSec >= 0
+        ? Math.max(0, timestampSec - (Number(activePart && activePart.start_sec) || 0))
+        : saved && Number(saved.part || 0) === Number(state.activePartIndex || 0)
+          ? saved.t
+          : 0;
+
+    try {
+      const YT = await ensureYouTubeIframeApi();
+      if (nonce === chatRenderNonce) {
+        const iframeEl = document.getElementById(iframeId);
+        if (iframeEl) {
+          ytPlayer = new YT.Player(iframeId, {
+            events: {
+              onReady: () => {
+                if (nonce !== chatRenderNonce) return;
+                const svVol = getSavedVolume();
+                try {
+                  if (typeof ytPlayer.setVolume === 'function') ytPlayer.setVolume(Math.round(svVol.volume * 100));
+                  if (svVol.muted && typeof ytPlayer.mute === 'function') ytPlayer.mute();
+                } catch (_) {}
+                if (resumeTarget >= 8) {
+                  try { ytPlayer.seekTo(resumeTarget, true); } catch (_) {}
+                }
+                startChatSyncLoop();
+              },
+              onStateChange: () => {
+                if (nonce !== chatRenderNonce || !ytPlayer) return;
+                try {
+                  const t = Number(ytPlayer.getCurrentTime()) || 0;
+                  renderChatAtTime(state.chatPartStartSec + t);
+                  flushActiveVodProgress();
+                } catch (_) {}
+              },
+            },
+          });
+        }
+      }
+    } catch (_) {}
+
+    const comments = await loadVodChat(vod.vod_id);
+    if (nonce !== chatRenderNonce) return;
+    state.chatComments = comments;
+    updateChatToggleUi();
+    if (comments && comments.length) {
+      renderChatAtTime(state.chatPartStartSec + resumeTarget);
+    }
+  }
+
+  async function initChatForHlsPlayer(vod, videoEl, nonce) {
+    const chatOffset = Number(vod && vod.chat_offset_sec) || 0;
+    state.chatVodId = String(vod.vod_id);
+    state.chatPartStartSec = chatOffset;
+    state.chatDisplayOffsetSec = chatOffset;
+    state.chatComments = null;
+    state.chatLastIdx = -2;
+    updateChatToggleUi();
+
+    const comments = await loadVodChat(vod.vod_id);
+    if (nonce !== chatRenderNonce) return;
+
+    state.chatComments = comments;
+    updateChatToggleUi();
+    if (!comments || !comments.length) return;
+
+    renderChatAtTime(chatOffset + (Number(videoEl.currentTime) || 0));
+    const sync = () => {
+      if (nonce !== chatRenderNonce) return;
+      renderChatAtTime(chatOffset + (Number(videoEl.currentTime) || 0));
+    };
+    videoEl.addEventListener('timeupdate', sync);
+    videoEl.addEventListener('seeked', sync);
+  }
+
+  function renderMonitorViewport(vod, activePart, partIndex, isMultiPart, useHls, opts) {
+    chatRenderNonce += 1;
+    const nonce = chatRenderNonce;
+    destroyChatPlayer();
+
+    const introEndSec = Number(vod && vod.intro_end_sec) || 0;
+
+    if (useHls && vod.hls_url) {
+      const videoId = `hls-player-${nonce}`;
+      const saved = getSavedPlayback(vod.vod_id);
+      const resumeSec = saved ? Number(saved.t) || 0 : 0;
+      const fallbackDur = Number(vod.duration_sec) || 0;
+      // Explicit part selection (card chip / tape button / ?part= deep link):
+      // land exactly at that part's start on the site timeline instead of
+      // the generic resume point. Part 1 starts at the Skip Intro point.
+      const explicitPartRange =
+        opts && opts.explicitPart && isMultiPart && activePart
+          ? getPartSiteRange(vod, activePart, partIndex, getParts(vod))
+          : null;
+      const explicitTimestampSec =
+        opts && Number.isFinite(opts.timestampSec) && opts.timestampSec >= 0
+          ? opts.timestampSec
+          : null;
+      const explicitSeekSec =
+        explicitTimestampSec !== null
+          ? explicitTimestampSec
+          : explicitPartRange
+            ? explicitPartRange.startSec
+            : null;
+
+      const skipBtnHtml = introEndSec > 5
+        ? `<button type="button" id="skip-intro-${nonce}" class="skip-intro-btn" title="Skip to ${formatTimecode(introEndSec)}">
+             <span>Skip Intro</span>
+             <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5 5l9 7-9 7V5zm10 0l7 5.5V5h2v14h-2v-5.5L15 19V5z"/></svg>
+           </button>`
+        : '';
+      const resumeBannerHtml = resumeSec >= 8 && explicitSeekSec === null
+        ? `<div id="resume-banner-${nonce}" class="player-resume-banner">
+             <span>Resumed at <strong class="mono-num">${formatTimecode(resumeSec)}</strong></span>
+             <button type="button" id="resume-reset-${nonce}" class="player-resume-reset-btn">Start Over</button>
+           </div>`
+        : '';
+      const introMarkPct = introEndSec > 5 && fallbackDur > introEndSec ? ((introEndSec / fallbackDur) * 100).toFixed(2) : '';
+
+      el.monitorViewport.classList.add('is-controls-visible');
+      el.monitorViewport.classList.remove('is-cursor-hidden');
+      el.monitorViewport.innerHTML = `
+        <video id="${videoId}" class="monitor-iframe" playsinline preload="metadata"></video>
+        <div class="cinema-click-layer" id="cinema-surface-${nonce}"></div>
+        <button type="button" class="cinema-big-play" id="cinema-big-play-${nonce}" title="Play (Space)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>
+        </button>
+        <div class="player-skip-toast" aria-hidden="true"></div>
+        ${resumeBannerHtml}
+        ${skipBtnHtml}
+        <div class="cinema-controls" id="cinema-controls-${nonce}">
+          <div class="cinema-timeline-wrap" id="cinema-tl-wrap-${nonce}">
+            <div class="cinema-preview-card" id="cinema-preview-${nonce}" hidden>
+              <div class="cinema-preview-thumb" id="cinema-preview-thumb-${nonce}" hidden></div>
+              <span class="cinema-preview-time" id="cinema-preview-time-${nonce}">00:00:00</span>
+            </div>
+            <div class="cinema-timeline-track">
+              <div class="cinema-timeline-buf" id="cinema-tl-buf-${nonce}"></div>
+              <div class="cinema-timeline-hover" id="cinema-tl-hover-${nonce}"></div>
+              <div class="cinema-timeline-fill" id="cinema-tl-fill-${nonce}"></div>
+              ${introMarkPct ? `<div class="cinema-timeline-intro-mark" id="cinema-tl-intro-${nonce}" style="left:${introMarkPct}%" title="Intro ends at ${formatTimecode(introEndSec)}"></div>` : ''}
+              <div class="cinema-timeline-thumb" id="cinema-tl-thumb-${nonce}"></div>
+            </div>
+          </div>
+          <div class="cinema-bar">
+            <div class="cinema-bar-left">
+              <button type="button" class="cinema-ctrl-btn" id="cinema-play-${nonce}" title="Play / Pause (Space)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>
+              </button>
+              <button type="button" class="cinema-ctrl-btn" id="cinema-back30-${nonce}" title="Rewind 10s (J or â†)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 5V1L7 6l5 5V7a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8z"/></svg>
+                <span>-10s</span>
+              </button>
+              <button type="button" class="cinema-ctrl-btn" id="cinema-fwd30-${nonce}" title="Forward 30s (L or â†’)">
+                <span>+30s</span>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 5V1l5 5-5 5V7a6 6 0 1 0 6 6h2a8 8 0 1 1-8-8z"/></svg>
+              </button>
+              <div class="cinema-vol-group">
+                <button type="button" class="cinema-ctrl-btn" id="cinema-mute-${nonce}" title="Mute / Unmute (M)"></button>
+                <input type="range" class="cinema-vol-slider" id="cinema-vol-${nonce}" min="0" max="1" step="0.01" aria-label="Volume">
+              </div>
+              <span class="cinema-time-display" id="cinema-time-${nonce}">00:00:00 / ${formatTimecode(fallbackDur)}</span>
+            </div>
+            <div class="cinema-bar-right">
+              <button type="button" class="cinema-ctrl-btn mono-num" id="cinema-speed-${nonce}" title="Playback speed">1x</button>
+              <button type="button" class="cinema-ctrl-btn" id="cinema-pip-${nonce}" title="Picture-in-Picture" hidden>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M19 7h-8v6h8V7zm2-4H3c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H3V5h18v14z"/></svg>
+              </button>
+              <button type="button" class="cinema-ctrl-btn" id="cinema-fs-${nonce}" title="Fullscreen (F)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+
+      const videoEl = document.getElementById(videoId);
+      const surfaceEl = document.getElementById(`cinema-surface-${nonce}`);
+      const bigPlayBtn = document.getElementById(`cinema-big-play-${nonce}`);
+      const controlsEl = document.getElementById(`cinema-controls-${nonce}`);
+      const playBtn = document.getElementById(`cinema-play-${nonce}`);
+      const back30Btn = document.getElementById(`cinema-back30-${nonce}`);
+      const fwd30Btn = document.getElementById(`cinema-fwd30-${nonce}`);
+      const muteBtn = document.getElementById(`cinema-mute-${nonce}`);
+      const volSlider = document.getElementById(`cinema-vol-${nonce}`);
+      const timeLabel = document.getElementById(`cinema-time-${nonce}`);
+      const speedBtn = document.getElementById(`cinema-speed-${nonce}`);
+      const pipBtn = document.getElementById(`cinema-pip-${nonce}`);
+      const fsBtn = document.getElementById(`cinema-fs-${nonce}`);
+      const tlWrap = document.getElementById(`cinema-tl-wrap-${nonce}`);
+      const tlBuf = document.getElementById(`cinema-tl-buf-${nonce}`);
+      const tlHover = document.getElementById(`cinema-tl-hover-${nonce}`);
+      const tlFill = document.getElementById(`cinema-tl-fill-${nonce}`);
+      const tlIntro = document.getElementById(`cinema-tl-intro-${nonce}`);
+      const tlThumb = document.getElementById(`cinema-tl-thumb-${nonce}`);
+      const previewCard = document.getElementById(`cinema-preview-${nonce}`);
+      const previewThumb = document.getElementById(`cinema-preview-thumb-${nonce}`);
+      const previewTime = document.getElementById(`cinema-preview-time-${nonce}`);
+      const skipBtn = document.getElementById(`skip-intro-${nonce}`);
+      const resumeBanner = document.getElementById(`resume-banner-${nonce}`);
+      const resumeResetBtn = document.getElementById(`resume-reset-${nonce}`);
+
+      if (videoEl) {
+        activeVideoEl = videoEl;
+
+        const initialVol = getSavedVolume();
+        // Without sticky activation (fresh load / return visit with no
+        // click yet), Chrome rejects unmuted play() and the VOD sits
+        // paused. Mount muted instead and restore the saved sound on
+        // the first gesture anywhere on the page.
+        const vodHasActivation = Boolean(
+          navigator.userActivation && navigator.userActivation.hasBeenActive
+        );
+        const vodForceMuted = !vodHasActivation && !initialVol.muted;
+        videoEl.volume = initialVol.volume;
+        videoEl.muted = vodForceMuted ? true : initialVol.muted;
+        if (volSlider) volSlider.value = String(videoEl.muted ? 0 : initialVol.volume);
+
+        const renderVolIcon = () => {
+          if (!muteBtn) return;
+          const v = videoEl.muted ? 0 : Number(videoEl.volume);
+          if (v <= 0.001) {
+            muteBtn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M16.5 12A4.5 4.5 0 0 0 14 7.97v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51A8.796 8.796 0 0 0 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3 3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06a8.99 8.99 0 0 0 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4 9.91 6.09 12 8.18V4z"/></svg>';
+          } else if (v < 0.5) {
+            muteBtn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M18.5 12A4.5 4.5 0 0 0 16 7.97v8.05c1.48-.73 2.5-2.25 2.5-4.02zM5 9v6h4l5 5V4L9 9H5z"/></svg>';
+          } else {
+            muteBtn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 7.97v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg>';
+          }
+        };
+        renderVolIcon();
+
+        let suppressNextVolumeSave = false;
+        videoEl.addEventListener('volumechange', () => {
+          if (nonce !== chatRenderNonce) return;
+          if (volSlider) {
+            volSlider.value = String(videoEl.muted ? 0 : videoEl.volume);
+          }
+          renderVolIcon();
+          if (suppressNextVolumeSave) {
+            suppressNextVolumeSave = false;
+            return;
+          }
+          saveVolumeSetting(videoEl.volume, videoEl.muted);
+        });
+
+        if (muteBtn) {
+          muteBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (videoEl.muted || videoEl.volume === 0) {
+              videoEl.muted = false;
+              if (videoEl.volume === 0) {
+                const last = getSavedVolume().lastVolume;
+                videoEl.volume = last > 0 ? last : 0.75;
+              }
+            } else {
+              videoEl.muted = true;
+            }
+            saveVolumeSetting(videoEl.volume, videoEl.muted);
+          });
+        }
+        if (volSlider) {
+          volSlider.addEventListener('input', (e) => {
+            e.stopPropagation();
+            const val = Math.min(1, Math.max(0, parseFloat(volSlider.value) || 0));
+            videoEl.volume = val;
+            videoEl.muted = val === 0;
+            saveVolumeSetting(videoEl.volume, videoEl.muted);
+          });
+        }
+
+        let autoplayAttempted = false;
+        const tryStartVodPlayback = () => {
+          if (autoplayAttempted || nonce !== chatRenderNonce) return;
+          autoplayAttempted = true;
+          try {
+            const p = videoEl.play();
+            if (p && typeof p.catch === 'function') {
+              p.catch(() => {
+                // Sound-on autoplay rejected (no activation yet): retry
+                // muted so playback still starts; the first gesture
+                // below restores the saved sound.
+                try {
+                  if (!videoEl.muted) {
+                    suppressNextVolumeSave = true;
+                    videoEl.muted = true;
+                    const p2 = videoEl.play();
+                    if (p2 && typeof p2.catch === 'function') p2.catch(() => {});
+                  }
+                } catch (_) {}
+              });
+            }
+          } catch (_) {}
+        };
+
+        if (vodForceMuted) {
+          const restoreVodSound = () => {
+            try {
+              if (nonce !== chatRenderNonce) return;
+              videoEl.muted = false;
+              if (videoEl.volume === 0) {
+                videoEl.volume = initialVol.lastVolume > 0 ? initialVol.lastVolume : 0.75;
+              }
+            } catch (_) {}
+          };
+          window.addEventListener('pointerdown', restoreVodSound, { once: true });
+          window.addEventListener('keydown', restoreVodSound, { once: true });
+        }
+
+        if (window.Hls && window.Hls.isSupported()) {
+          hlsPlayer = new window.Hls({
+            enableWorker: true,
+            startPosition:
+              explicitSeekSec !== null && explicitSeekSec > 0
+                ? explicitSeekSec
+                : resumeSec >= 8
+                  ? resumeSec
+                  : -1,
+          });
+          hlsPlayer.loadSource(vod.hls_url);
+          hlsPlayer.attachMedia(videoEl);
+          if (window.Hls.Events && window.Hls.Events.MANIFEST_PARSED) {
+            hlsPlayer.on(window.Hls.Events.MANIFEST_PARSED, tryStartVodPlayback);
+          }
+        } else if (videoEl.canPlayType('application/vnd.apple.mpegurl')) {
+          videoEl.src = vod.hls_url;
+          videoEl.addEventListener('loadedmetadata', tryStartVodPlayback, { once: true });
+        }
+
+        const getEffectiveDur = () => {
+          const d = Number(videoEl.duration);
+          return Number.isFinite(d) && d > 0 ? d : fallbackDur;
+        };
+
+        let controlsIdleTimer = null;
+        let isScrubbing = false;
+        let hoveringControls = false;
+
+        const isPointerOverControls = () => {
+          try {
+            return Boolean(
+              (controlsEl && controlsEl.matches(':hover')) ||
+              (skipBtn && skipBtn.matches(':hover'))
+            );
+          } catch (_) {
+            return hoveringControls;
+          }
+        };
+
+        const hideControlsNow = () => {
+          if (nonce !== chatRenderNonce) return;
+          if (videoEl.paused || videoEl.ended || isScrubbing) return;
+          if (isPointerOverControls()) {
+            // Pointer is parked over the control bar / Skip Intro. The old
+            // code returned here without rescheduling, which dead-ended the
+            // only hide attempt: if the matching mouseleave was ever missed
+            // (pointer-events flip on hide, touch-hover emulation, leaving
+            // the window), every overlay stayed visible forever. Re-check
+            // with a live :hover test and hide as soon as it clears.
+            controlsIdleTimer = setTimeout(hideControlsNow, 1000);
+            return;
+          }
+          hoveringControls = false;
+          el.monitorViewport.classList.remove('is-controls-visible');
+          el.monitorViewport.classList.add('is-cursor-hidden');
+        };
+
+        const showControls = () => {
+          if (nonce !== chatRenderNonce) return;
+          el.monitorViewport.classList.add('is-controls-visible');
+          el.monitorViewport.classList.remove('is-cursor-hidden');
+          if (controlsIdleTimer) clearTimeout(controlsIdleTimer);
+          if (!videoEl.paused && !videoEl.ended) {
+            controlsIdleTimer = setTimeout(hideControlsNow, 2200);
+          }
+        };
+
+        if (controlsEl) {
+          controlsEl.addEventListener('mouseenter', () => { hoveringControls = true; showControls(); });
+          controlsEl.addEventListener('mouseleave', () => { hoveringControls = false; showControls(); });
+        }
+        if (skipBtn) {
+          skipBtn.addEventListener('mouseenter', () => { hoveringControls = true; showControls(); });
+          skipBtn.addEventListener('mouseleave', () => { hoveringControls = false; showControls(); });
+        }
+        el.monitorViewport.addEventListener('mousemove', showControls);
+        el.monitorViewport.addEventListener('touchstart', showControls, { passive: true });
+        el.monitorViewport.addEventListener('mouseleave', () => {
+          if (nonce !== chatRenderNonce) return;
+          hoveringControls = false;
+          if (!videoEl.paused && !videoEl.ended && !isScrubbing) {
+            if (controlsIdleTimer) clearTimeout(controlsIdleTimer);
+            el.monitorViewport.classList.remove('is-controls-visible');
+            el.monitorViewport.classList.remove('is-cursor-hidden');
+          }
+        });
+
+        const togglePlay = () => {
+          if (videoEl.paused || videoEl.ended) {
+            const p = videoEl.play();
+            if (p && typeof p.catch === 'function') p.catch(() => {});
+          } else {
+            videoEl.pause();
+          }
+        };
+
+        const toggleFullscreen = () => {
+          try {
+            if (document.fullscreenElement) {
+              document.exitFullscreen();
+            } else if (el.monitorViewport.requestFullscreen) {
+              el.monitorViewport.requestFullscreen();
+            } else if (videoEl.webkitEnterFullscreen) {
+              videoEl.webkitEnterFullscreen();
+            }
+          } catch (_) {}
+        };
+
+        if (surfaceEl) {
+          surfaceEl.addEventListener('click', () => {
+            togglePlay();
+            showControls();
+          });
+          surfaceEl.addEventListener('dblclick', (e) => {
+            e.preventDefault();
+            toggleFullscreen();
+          });
+        }
+        if (bigPlayBtn) bigPlayBtn.addEventListener('click', (e) => { e.stopPropagation(); togglePlay(); });
+        if (playBtn) playBtn.addEventListener('click', (e) => { e.stopPropagation(); togglePlay(); });
+        if (back30Btn) back30Btn.addEventListener('click', (e) => { e.stopPropagation(); skipActiveVodBy(-10); showControls(); });
+        if (fwd30Btn) fwd30Btn.addEventListener('click', (e) => { e.stopPropagation(); skipActiveVodBy(30); showControls(); });
+        if (fsBtn) fsBtn.addEventListener('click', (e) => { e.stopPropagation(); toggleFullscreen(); });
+
+        if (pipBtn && document.pictureInPictureEnabled) {
+          pipBtn.hidden = false;
+          pipBtn.addEventListener('click', async (e) => {
+            e.stopPropagation();
+            try {
+              if (document.pictureInPictureElement) {
+                await document.exitPictureInPicture();
+              } else {
+                await videoEl.requestPictureInPicture();
+              }
+            } catch (_) {}
+          });
+        }
+
+        const SPEEDS = [1, 1.25, 1.5, 1.75, 2, 0.75];
+        if (speedBtn) {
+          speedBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const curIdx = SPEEDS.indexOf(Number(videoEl.playbackRate) || 1);
+            const nextRate = SPEEDS[(curIdx + 1) % SPEEDS.length];
+            videoEl.playbackRate = nextRate;
+            speedBtn.textContent = `${nextRate}x`;
+          });
+        }
+
+        const syncPlayIcons = () => {
+          const paused = videoEl.paused || videoEl.ended;
+          if (bigPlayBtn) bigPlayBtn.hidden = !paused;
+          if (playBtn) {
+            playBtn.innerHTML = paused
+              ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>'
+              : '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>';
+          }
+          if (paused) {
+            if (controlsIdleTimer) clearTimeout(controlsIdleTimer);
+            el.monitorViewport.classList.add('is-controls-visible');
+            el.monitorViewport.classList.remove('is-cursor-hidden');
+          } else {
+            showControls();
+          }
+        };
+        videoEl.addEventListener('play', syncPlayIcons);
+        videoEl.addEventListener('pause', () => {
+          syncPlayIcons();
+          flushActiveVodProgress();
+        });
+
+        let spriteData = null;
+        loadVodSprites(vod.vod_id).then((manifest) => {
+          if (nonce === chatRenderNonce) {
+            spriteData = manifest;
+          }
+        });
+
+        const updateTimelineProgressUi = () => {
+          if (nonce !== chatRenderNonce) return;
+          const dur = getEffectiveDur();
+          const cur = Number(videoEl.currentTime) || 0;
+          const pct = dur > 0 ? Math.min(100, Math.max(0, (cur / dur) * 100)) : 0;
+          if (tlFill) tlFill.style.width = `${pct}%`;
+          if (tlThumb) tlThumb.style.left = `${pct}%`;
+          if (tlIntro && introEndSec > 5 && dur > introEndSec) {
+            tlIntro.style.left = `${((introEndSec / dur) * 100).toFixed(2)}%`;
+          }
+          if (timeLabel) {
+            timeLabel.textContent = `${formatTimecode(cur)} / ${formatTimecode(dur)}`;
+          }
+          if (tlBuf && dur > 0 && videoEl.buffered && videoEl.buffered.length > 0) {
+            try {
+              const bufEnd = videoEl.buffered.end(videoEl.buffered.length - 1);
+              tlBuf.style.width = `${Math.min(100, (bufEnd / dur) * 100)}%`;
+            } catch (_) {}
+          }
+        };
+
+        const updatePreviewAtClientX = (clientX) => {
+          if (!tlWrap || !previewCard) return 0;
+          const rect = tlWrap.getBoundingClientRect();
+          if (rect.width <= 0) return 0;
+          const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+          const dur = getEffectiveDur();
+          const targetSec = ratio * dur;
+
+          if (tlHover) tlHover.style.width = `${(ratio * 100).toFixed(2)}%`;
+          const cardHalf = spriteData ? 86 : 42;
+          const clampedX = Math.min(rect.width - cardHalf, Math.max(cardHalf, ratio * rect.width));
+          previewCard.style.left = `${clampedX}px`;
+          previewCard.hidden = dur <= 0;
+
+          if (previewTime) {
+            const suffix = introEndSec > 5 && targetSec < introEndSec ? ' Â· Intro' : '';
+            previewTime.textContent = `${formatTimecode(targetSec)}${suffix}`;
+          }
+
+          if (previewThumb) {
+            if (spriteData && Array.isArray(spriteData.sheets) && spriteData.sheets.length > 0) {
+              const interval = Number(spriteData.interval_sec) || 20;
+              const tw = Number(spriteData.thumb_w) || 160;
+              const th = Number(spriteData.thumb_h) || 90;
+              const cols = Number(spriteData.cols) || 10;
+              const rows = Number(spriteData.rows) || 10;
+              const perSheet = cols * rows;
+              const frameIdx = Math.max(0, Math.floor(targetSec / interval));
+              const sheetIdx = Math.min(spriteData.sheets.length - 1, Math.floor(frameIdx / perSheet));
+              const localIdx = frameIdx % perSheet;
+              const col = localIdx % cols;
+              const row = Math.floor(localIdx / cols);
+              previewThumb.hidden = false;
+              previewThumb.style.width = `${tw}px`;
+              previewThumb.style.height = `${th}px`;
+              previewThumb.style.backgroundImage = `url("${spriteData.sheets[sheetIdx]}")`;
+              previewThumb.style.backgroundSize = `${cols * tw}px ${rows * th}px`;
+              previewThumb.style.backgroundPosition = `-${col * tw}px -${row * th}px`;
+            } else {
+              previewThumb.hidden = true;
+            }
+          }
+          return targetSec;
+        };
+
+        if (tlWrap) {
+          tlWrap.addEventListener('mousemove', (e) => {
+            updatePreviewAtClientX(e.clientX);
+          });
+          tlWrap.addEventListener('mouseleave', () => {
+            if (!isScrubbing && previewCard) previewCard.hidden = true;
+          });
+          tlWrap.addEventListener('pointerdown', (e) => {
+            e.preventDefault();
+            isScrubbing = true;
+            tlWrap.classList.add('is-scrubbing');
+            try { tlWrap.setPointerCapture(e.pointerId); } catch (_) {}
+            const sec = updatePreviewAtClientX(e.clientX);
+            try { videoEl.currentTime = sec; } catch (_) {}
+            updateTimelineProgressUi();
+          });
+          tlWrap.addEventListener('pointermove', (e) => {
+            if (!isScrubbing) return;
+            const sec = updatePreviewAtClientX(e.clientX);
+            try { videoEl.currentTime = sec; } catch (_) {}
+            updateTimelineProgressUi();
+          });
+          const endScrub = (e) => {
+            if (!isScrubbing) return;
+            isScrubbing = false;
+            tlWrap.classList.remove('is-scrubbing');
+            try { tlWrap.releasePointerCapture(e.pointerId); } catch (_) {}
+            if (previewCard) previewCard.hidden = true;
+            renderChatAtTime(state.chatPartStartSec + (Number(videoEl.currentTime) || 0));
+            flushActiveVodProgress();
+            showControls();
+          };
+          tlWrap.addEventListener('pointerup', endScrub);
+          tlWrap.addEventListener('pointercancel', endScrub);
+        }
+
+        let resumeApplied = false;
+        videoEl.addEventListener('loadedmetadata', () => {
+          if (nonce !== chatRenderNonce) return;
+          if (!resumeApplied && explicitSeekSec !== null && explicitSeekSec > 0) {
+            resumeApplied = true;
+            const dur = getEffectiveDur();
+            if (!dur || explicitSeekSec < dur - 5) {
+              try {
+                if (Math.abs((Number(videoEl.currentTime) || 0) - explicitSeekSec) > 2) {
+                  videoEl.currentTime = explicitSeekSec;
+                }
+              } catch (_) {}
+              renderChatAtTime(state.chatPartStartSec + explicitSeekSec);
+              const p = videoEl.play();
+              if (p && typeof p.catch === 'function') p.catch(() => {});
+            }
+          } else if (!resumeApplied && resumeSec >= 8) {
+            resumeApplied = true;
+            const dur = getEffectiveDur();
+            if (!dur || resumeSec < dur - 35) {
+              try {
+                if (Math.abs((Number(videoEl.currentTime) || 0) - resumeSec) > 2) {
+                  videoEl.currentTime = resumeSec;
+                }
+              } catch (_) {}
+            }
+          }
+          updateTimelineProgressUi();
+        });
+
+        if (resumeBanner) {
+          const hideBannerTimer = setTimeout(() => {
+            if (resumeBanner) resumeBanner.hidden = true;
+          }, 6500);
+          if (resumeResetBtn) {
+            resumeResetBtn.addEventListener('click', (e) => {
+              e.stopPropagation();
+              clearTimeout(hideBannerTimer);
+              resumeBanner.hidden = true;
+              clearSavedPlayback(vod.vod_id);
+              try { videoEl.currentTime = 0; } catch (_) {}
+              updateTimelineProgressUi();
+              renderChatAtTime(state.chatPartStartSec);
+            });
+          }
+        }
+
+        let lastSaveMs = 0;
+        videoEl.addEventListener('timeupdate', () => {
+          if (nonce !== chatRenderNonce) return;
+          updateTimelineProgressUi();
+          const nowMs = Date.now();
+          if (nowMs - lastSaveMs >= 2000) {
+            lastSaveMs = nowMs;
+            savePlaybackPosition(vod.vod_id, videoEl.currentTime, getEffectiveDur(), 0);
+          }
+        });
+        videoEl.addEventListener('progress', updateTimelineProgressUi);
+        videoEl.addEventListener('seeked', () => {
+          if (nonce !== chatRenderNonce) return;
+          updateTimelineProgressUi();
+          savePlaybackPosition(vod.vod_id, videoEl.currentTime, getEffectiveDur(), 0);
+        });
+        videoEl.addEventListener('ended', () => {
+          syncPlayIcons();
+          clearSavedPlayback(vod.vod_id);
+        });
+
+        if (skipBtn && introEndSec > 5) {
+          const syncSkipVisibility = () => {
+            if (nonce !== chatRenderNonce) return;
+            const cur = Number(videoEl.currentTime) || 0;
+            skipBtn.hidden = cur >= (introEndSec - 1.5);
+          };
+          videoEl.addEventListener('loadedmetadata', syncSkipVisibility);
+          videoEl.addEventListener('timeupdate', syncSkipVisibility);
+          videoEl.addEventListener('seeked', syncSkipVisibility);
+          skipBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (resumeBanner) resumeBanner.hidden = true;
+            try {
+              videoEl.currentTime = introEndSec;
+              skipBtn.hidden = true;
+              const p = videoEl.play();
+              if (p && typeof p.catch === 'function') p.catch(() => {});
+            } catch (_) {}
+            updateTimelineProgressUi();
+            renderChatAtTime(state.chatPartStartSec + introEndSec);
+            flushActiveVodProgress();
+          });
+        }
+
+        initChatForHlsPlayer(vod, videoEl, nonce);
+      }
+      return;
+    }
+
+    if (activePart && activePart.state === 'ready' && activePart.youtube_id) {
+      const ytId = encodeURIComponent(activePart.youtube_id);
+      const origin = encodeURIComponent(window.location.origin);
+      const iframeId = `yt-player-${nonce}`;
+      const embedUrl = `https://www.youtube-nocookie.com/embed/${ytId}?rel=0&modestbranding=1&enablejsapi=1&origin=${origin}`;
+      const partLabel = isMultiPart ? ` (Part ${partIndex + 1})` : '';
+      el.monitorViewport.innerHTML = `
+        <iframe
+          id="${iframeId}"
+          class="monitor-iframe"
+          src="${embedUrl}"
+          title="${escapeHtml((vod.title || 'Stream VOD') + partLabel)}"
+          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+          allowfullscreen
+          referrerpolicy="strict-origin-when-cross-origin"
+        ></iframe>
+        <div class="player-skip-toast" aria-hidden="true"></div>
+      `;
+      initChatForActivePlayer(
+        vod,
+        activePart,
+        iframeId,
+        nonce,
+        opts && Number.isFinite(opts.timestampSec) ? opts.timestampSec : null
+      );
+      return;
+    }
+
+    state.chatComments = null;
+    updateChatToggleUi();
+
+    let badgeText = 'Pending Unlisted';
+    let badgeMod = '';
+    let heading = 'Awaiting Unlisted Visibility';
+    let copy = 'Uploaded to YouTube and waiting to be switched from Private to Unlisted.';
+
+    if (!activePart || activePart.state === 'pending' || activePart.state === 'uploading') {
+      badgeText = 'Processing';
+      heading = 'Uploading Stream';
+      copy = 'This stream is currently downloading, splitting, or uploading to YouTube.';
+    } else if (activePart.state === 'quota_deferred') {
+      badgeText = 'Queued';
+      heading = 'Queued for Next Upload Window';
+      copy = 'Scheduled to upload automatically once the daily YouTube API quota resets.';
+    } else if (activePart.state === 'failed') {
+      badgeText = 'Unavailable';
+      badgeMod = ' vault-badge--error';
+      heading = 'Playback Unavailable';
+      copy = 'This part encountered an upload error.';
+    }
+
+    el.monitorViewport.innerHTML = `
+      <div class="vault-slate" data-vod-id="${escapeHtml(vod.vod_id)}">
+        <div class="vault-slate-frame">
+          <span class="vault-badge${badgeMod}">${escapeHtml(badgeText)}</span>
+          <h3 class="vault-title">${escapeHtml(heading)}</h3>
+          <p class="vault-copy">${escapeHtml(copy)}</p>
+          <div class="vault-progress" hidden>
+            <div class="vault-progress-meta">
+              <span class="vault-progress-left"></span>
+              <span class="vault-progress-right"></span>
+            </div>
+            <div class="vault-progress-track">
+              <div class="vod-card-progress-fill" style="width: 0%"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+    applyProgressToDom();
+  }
+
+  /* ------------------------------------------------------------------------
+     Catalog Views (Grid & List)
+     ------------------------------------------------------------------------ */
+
+  function renderCatalogViews() {
+    const list = state.filteredVods;
+
+    if (state.vods.length === 0) {
+      el.catalogGrid.hidden = true;
+      el.catalogTableWrap.hidden = true;
+      el.catalogState.hidden = false;
+      el.catalogState.innerHTML = `
+        <p class="state-slate-title">No streams archived yet</p>
+        <p class="state-slate-copy">Completed broadcasts for ${escapeHtml(el.body.dataset.channel || 'the channel')} will appear here automatically.</p>
+      `;
+      return;
+    }
+
+    if (list.length === 0) {
+      el.catalogGrid.hidden = true;
+      el.catalogTableWrap.hidden = true;
+      el.catalogState.hidden = false;
+      el.catalogState.innerHTML = `
+        <p class="state-slate-title">No matching streams</p>
+        <p class="state-slate-copy">Try clearing your search or filters.</p>
+        <button type="button" id="reset-filters-btn" class="btn-subtle">Reset Filters</button>
+      `;
+      const resetBtn = document.getElementById('reset-filters-btn');
+      if (resetBtn) {
+        resetBtn.addEventListener('click', resetFilters);
+      }
+      return;
+    }
+
+    el.catalogState.hidden = true;
+
+    if (state.viewMode === 'table') {
+      el.catalogGrid.hidden = true;
+      el.catalogTableWrap.hidden = false;
+      renderTable(list);
+    } else {
+      el.catalogTableWrap.hidden = true;
+      el.catalogGrid.hidden = false;
+      renderGrid(list);
+    }
+  }
+
+  function renderGrid(list) {
+    el.catalogGrid.innerHTML = '';
+
+    list.forEach((vod) => {
+      const parts = getParts(vod);
+      const avail = getVodAvailability(vod);
+      const isSelected = String(vod.vod_id) === String(state.activeVodId);
+      const isMulti = parts.length > 1;
+      const thumbSrc = vod.thumbnail_file ? `/thumbs/${encodeURIComponent(vod.thumbnail_file)}` : '';
+
+      const card = document.createElement('article');
+      card.className = `vod-card${isSelected ? ' is-selected' : ''}`;
+      card.dataset.vodId = String(vod.vod_id);
+      card.tabIndex = 0;
+      card.setAttribute('role', 'button');
+      card.setAttribute('aria-label', vod.title || `Stream ${vod.vod_id}`);
+
+      let topBadge = '';
+      if (isSelected) {
+        topBadge = '<span class="vod-badge vod-badge--playing">Playing</span>';
+      } else if (avail.kind !== 'ready') {
+        topBadge = `<span class="vod-badge vod-badge--pending">${escapeHtml(avail.label)}</span>`;
+      } else if (isMulti) {
+        topBadge = `<span class="vod-badge">${parts.length} parts</span>`;
+      }
+
+      const estCount = parts.length > 0
+        ? parts.length
+        : Math.max(1, Math.ceil((Number(vod.duration_sec) || 1) / 10800));
+      const partsSubHtml = estCount > 1
+        ? `<div class="vod-parts-sub" role="group" aria-label="Stream parts">${Array.from({ length: estCount }, (_, pIdx) => {
+            const pObj = parts[pIdx] || null;
+            const isPartActive = isSelected && state.activePartIndex === pIdx;
+            const isPartReady = Boolean(pObj && pObj.state === 'ready' && pObj.youtube_id);
+            const cls = [
+              'vod-part-chip',
+              isPartActive ? 'is-active' : '',
+              !isPartReady && !isPartActive ? 'is-pending' : '',
+            ].filter(Boolean).join(' ');
+            return `<button type="button" class="${cls}" data-part-idx="${pIdx}">Part ${pIdx + 1}</button>`;
+          }).join('')}</div>`
+        : '';
+
+      const activeReadyPart =
+        (isSelected && parts[state.activePartIndex] && parts[state.activePartIndex].state === 'ready' && parts[state.activePartIndex].youtube_id
+          ? parts[state.activePartIndex]
+          : parts.find((p) => p.state === 'ready' && p.youtube_id)) || null;
+      const ytVodUrl = activeReadyPart
+        ? activeReadyPart.youtube_url || `https://www.youtube.com/watch?v=${encodeURIComponent(activeReadyPart.youtube_id)}`
+        : '';
+      const linkBtns = [];
+      if (ytVodUrl) {
+        const ytIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z"/></svg>';
+        if (isMulti) {
+          // Hover menu with one YouTube link per part. The menu opens upward
+          // because .vod-card has overflow:hidden (a downward menu would be
+          // clipped at the card's bottom edge).
+          const menuItems = parts.map((p, pIdx) => {
+            const pUrl = p.youtube_url || (p.youtube_id ? `https://www.youtube.com/watch?v=${encodeURIComponent(p.youtube_id)}` : '');
+            const isReady = p.state === 'ready' && Boolean(pUrl);
+            return isReady
+              ? `<a class="vod-yt-menu-item" href="${escapeHtml(pUrl)}" target="_blank" rel="noopener noreferrer"><span>Part ${pIdx + 1}</span><span class="vod-yt-menu-item-arrow" aria-hidden="true">↗</span></a>`
+              : `<span class="vod-yt-menu-item is-pending">Part ${pIdx + 1}</span>`;
+          }).join('');
+          linkBtns.push(
+            `<div class="vod-yt-menu-wrap"><a class="vod-card-link vod-card-link--yt" href="${escapeHtml(ytVodUrl)}" target="_blank" rel="noopener noreferrer">${ytIcon}YouTube VOD<span class="vod-yt-menu-caret" aria-hidden="true">▾</span></a><div class="vod-yt-menu" role="menu" aria-label="YouTube parts">${menuItems}</div></div>`
+          );
+        } else {
+          linkBtns.push(
+            `<a class="vod-card-link vod-card-link--yt" href="${escapeHtml(ytVodUrl)}" target="_blank" rel="noopener noreferrer">${ytIcon}YouTube VOD</a>`
+          );
+        }
+      }
+      if (vod.twitch_url) {
+        linkBtns.push(
+          `<a class="vod-card-link vod-card-link--twitch" href="${escapeHtml(vod.twitch_url)}" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4.265 3 3 6.236v13.223h4.502V21l2.531.85 2.392-2.391h3.658l4.923-4.924V3H4.265zm15.052 10.691-2.813 2.814h-4.502l-2.391 2.391v-2.391H5.813V4.688h13.504v9.003zm-2.812-5.767v4.923h-1.688V7.924h1.688zm-4.502 0v4.923h-1.688V7.924h1.688z"/></svg>Twitch VOD</a>`
+        );
+      }
+      if (vod.hls_url) {
+        const dlUrl = `/api/vods/${encodeURIComponent(vod.vod_id)}/download`;
+        linkBtns.push(
+          `<a class="vod-card-link vod-card-link--dl" href="${dlUrl}" download><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 16l-5-5h3V4h4v7h3l-5 5zm-7 2h14v2H5v-2z"/></svg>Download</a>`
+        );
+      }
+      if (state.isAdmin) {
+        linkBtns.push(
+          `<button type="button" class="vod-card-link vod-card-link--delete js-card-delete-btn" title="Delete this stream"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 7h12v13a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V7zm3-4h6l1 2h4v2H4V5h4l1-2z"/></svg>Delete</button>`
+        );
+      }
+      const cardLinksHtml = linkBtns.length ? `<div class="vod-card-links">${linkBtns.join('')}</div>` : '';
+
+      card.innerHTML = `
+        <div class="vod-thumb-wrap">
+          ${
+            thumbSrc
+              ? `<img class="vod-thumb" src="${thumbSrc}" alt="" loading="lazy">`
+              : '<div class="vod-thumb-fallback">No preview</div>'
+          }
+          ${topBadge}
+          ${(() => {
+            const sv = getSavedPlayback(vod.vod_id);
+            if (!sv) return '';
+            const totalDur = Number(vod.duration_sec) || Number(sv.dur) || 0;
+            const pct = totalDur > 0 ? Math.min(98, Math.max(2, (sv.t / totalDur) * 100)) : 0;
+            return `<span class="vod-card-resume-pill">Resume ${formatTimecode(sv.t)}</span>` +
+              (pct > 0 ? `<div class="vod-card-resume-track"><div class="vod-card-resume-fill" style="width:${pct.toFixed(1)}%"></div></div>` : '');
+          })()}
+          <span class="vod-duration">${formatTimecode(vod.duration_sec)}</span>
+          <div class="vod-card-progress" hidden>
+            <span class="vod-card-progress-pill">
+              <span class="vod-card-progress-dot" aria-hidden="true"></span>
+              <span class="vod-card-progress-text"></span>
+            </span>
+            <div class="vod-card-progress-track">
+              <div class="vod-card-progress-fill" style="width: 0%"></div>
+            </div>
+          </div>
+        </div>
+        <div class="vod-body">
+          <h3 class="vod-title">${escapeHtml(vod.title || `Stream ${vod.vod_id}`)}</h3>
+          <p class="vod-date-sub">Streamed ${escapeHtml(formatDateShort(vod.uploaded_at))}</p>
+          ${partsSubHtml}
+          <div class="vod-meta">
+            ${(() => {
+              const chs = getVodSiteChapters(vod);
+              if (chs.length) {
+                return `<div class="vod-chapters" role="group" aria-label="Stream categories">${chs
+                  .map(
+                    (ch) =>
+                      `<button type="button" class="vod-chapter-chip" data-seek-sec="${Math.round(ch.startSec)}" title="Jump to ${escapeHtml(ch.title)} at ${formatChapterTs(ch.startSec)}"><span class="vod-chapter-chip-name">${escapeHtml(ch.title)}</span><span class="vod-chapter-chip-ts">${formatChapterTs(ch.startSec)}</span></button>`
+                  )
+                  .join('')}</div>`;
+              }
+              return `<span class="vod-game">${escapeHtml(vod.game || 'Stream')}</span>`;
+            })()}
+            ${Number(vod.file_size_bytes) > 0 ? `<span class="vod-file-size">${formatFileSize(vod.file_size_bytes)}</span>` : ''}
+          </div>
+          ${cardLinksHtml}
+        </div>
+      `;
+
+      const img = card.querySelector('.vod-thumb');
+      if (img) {
+        img.addEventListener('error', () => {
+          const fallback = document.createElement('div');
+          fallback.className = 'vod-thumb-fallback';
+          fallback.textContent = 'No preview';
+          img.replaceWith(fallback);
+        });
+      }
+
+      card.querySelectorAll('.vod-part-chip').forEach((chip) => {
+        chip.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const idx = parseInt(chip.dataset.partIdx || '0', 10) || 0;
+          selectVod(vod.vod_id, idx, { scrollToDeck: true, userInitiated: true, explicitPart: true });
+        });
+      });
+
+      card.querySelectorAll('.vod-chapter-chip').forEach((chip) => {
+        chip.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const seekSec = parseFloat(chip.dataset.seekSec || '0') || 0;
+          jumpToVodTimestamp(vod.vod_id, seekSec);
+        });
+      });
+
+      card.querySelectorAll('.vod-card-link, .vod-yt-menu-item').forEach((link) => {
+        link.addEventListener('click', (e) => e.stopPropagation());
+      });
+      const delBtn = card.querySelector('.js-card-delete-btn');
+      if (delBtn) {
+        delBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          openDeleteVodModal(vod);
+        });
+      }
+
+      const activate = () => selectVod(vod.vod_id, 0, { scrollToDeck: true, userInitiated: true });
+      card.addEventListener('click', activate);
+      card.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          activate();
+        }
+      });
+
+      el.catalogGrid.appendChild(card);
+    });
+    applyProgressToDom();
+  }
+
+  function renderTable(list) {
+    el.catalogTableBody.innerHTML = '';
+
+    list.forEach((vod) => {
+      const avail = getVodAvailability(vod);
+      const isSelected = String(vod.vod_id) === String(state.activeVodId);
+      const tr = document.createElement('tr');
+      if (isSelected) tr.className = 'is-selected';
+      tr.tabIndex = 0;
+
+      tr.innerHTML = `
+        <td class="mono-num">${escapeHtml(formatDateShort(vod.uploaded_at))}</td>
+        <td>${escapeHtml(vod.title || `Stream ${vod.vod_id}`)}</td>
+        <td>${escapeHtml(vod.game || 'Stream')}</td>
+        <td class="mono-num num-col">${formatTimecode(vod.duration_sec)}</td>
+        <td><span class="status-dot status-dot--${avail.kind}">${escapeHtml(avail.label)}</span></td>
+      `;
+
+      const activate = () => selectVod(vod.vod_id, 0, { scrollToDeck: true, userInitiated: true });
+      tr.addEventListener('click', activate);
+      tr.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          activate();
+        }
+      });
+
+      el.catalogTableBody.appendChild(tr);
+    });
+  }
+
+  function resetFilters() {
+    state.search = '';
+    state.monthFilter = defaultMonthKey();
+    state.category = '';
+    state.statusFilter = 'all';
+    el.searchInput.value = '';
+    if (el.monthFilter) el.monthFilter.value = state.monthFilter;
+    el.categoryFilter.value = '';
+    el.statusFilter.value = 'all';
+    applyFiltersAndRender();
+  }
+
+  /* ------------------------------------------------------------------------
+     Events & Initialization
+     ------------------------------------------------------------------------ */
+
+  function bindEvents() {
+    // Show the floating playlists panel only once the viewer has
+    // scrolled down to the VOD section (its top reaches the upper
+    // part of the viewport), and hide it again above/below it. A
+    // plain intersection check would fire immediately on load
+    // because the tall section already peeks into the viewport.
+    const catalogSectionEl = document.querySelector('.catalog-section');
+    if (catalogSectionEl) {
+      let ytPanelScrollRaf = null;
+      const scheduleYtPanelVisibility = () => {
+        if (ytPanelScrollRaf) return;
+        ytPanelScrollRaf = requestAnimationFrame(() => {
+          ytPanelScrollRaf = null;
+          updateYouTubePlaylistsPanelVisibility();
+        });
+      };
+      window.addEventListener('scroll', scheduleYtPanelVisibility, { passive: true });
+      window.addEventListener('resize', scheduleYtPanelVisibility);
+      window.addEventListener('load', scheduleYtPanelVisibility);
+      updateYouTubePlaylistsPanelVisibility();
+    }
+
+    el.searchInput.addEventListener('input', (e) => {
+      state.search = e.target.value;
+      applyFiltersAndRender();
+    });
+
+    if (el.monthFilter) {
+      el.monthFilter.addEventListener('change', (e) => {
+        state.monthFilter = e.target.value;
+        applyFiltersAndRender();
+      });
+    }
+
+    el.categoryFilter.addEventListener('change', (e) => {
+      state.category = e.target.value;
+      applyFiltersAndRender();
+    });
+
+    el.statusFilter.addEventListener('change', (e) => {
+      state.statusFilter = e.target.value;
+      applyFiltersAndRender();
+    });
+
+    el.sortSelect.addEventListener('change', (e) => {
+      state.sort = e.target.value;
+      applyFiltersAndRender();
+    });
+
+    el.viewGridBtn.addEventListener('click', () => {
+      state.viewMode = 'grid';
+      el.viewGridBtn.classList.add('is-active');
+      el.viewGridBtn.setAttribute('aria-pressed', 'true');
+      el.viewTableBtn.classList.remove('is-active');
+      el.viewTableBtn.setAttribute('aria-pressed', 'false');
+      renderCatalogViews();
+    });
+
+    el.viewTableBtn.addEventListener('click', () => {
+      state.viewMode = 'table';
+      el.viewTableBtn.classList.add('is-active');
+      el.viewTableBtn.setAttribute('aria-pressed', 'true');
+      el.viewGridBtn.classList.remove('is-active');
+      el.viewGridBtn.setAttribute('aria-pressed', 'false');
+      renderCatalogViews();
+    });
+
+    if (el.chatToggleBtn) {
+      el.chatToggleBtn.addEventListener('click', () => {
+        if (state.isWatchingLive) {
+          state.chatMode = state.chatMode === 'off' ? 'side' : 'off';
+          try { localStorage.setItem('vods_chat_mode', state.chatMode); } catch (_) {}
+          updateChatToggleUi();
+          return;
+        }
+        state.chatMode = state.chatMode === 'off' ? 'side' : 'off';
+        try { localStorage.setItem('vods_chat_mode', state.chatMode); } catch (_) {}
+        state.chatLastIdx = -2;
+        updateChatToggleUi();
+        if (state.chatMode !== 'off') {
+          let t = state.chatPartStartSec;
+          if (ytPlayer && typeof ytPlayer.getCurrentTime === 'function') {
+            try { t = state.chatPartStartSec + (Number(ytPlayer.getCurrentTime()) || 0); } catch (_) {}
+          }
+          renderChatAtTime(t);
+        }
+      });
+    }
+
+    el.copyLinkBtn.addEventListener('click', async () => {
+      const url = window.location.href;
+      try {
+        await navigator.clipboard.writeText(url);
+        el.copyLinkBtn.textContent = 'Copied';
+      } catch (_) {
+        el.copyLinkBtn.textContent = 'Link Ready';
+      }
+      setTimeout(() => {
+        el.copyLinkBtn.textContent = 'Copy Link';
+      }, 1500);
+    });
+
+    if (el.copyTimestampBtn) {
+      el.copyTimestampBtn.addEventListener('click', async () => {
+        const copied = await copyCurrentTimestampLink();
+        el.copyTimestampBtn.textContent = copied ? 'Copied' : 'Link Ready';
+        setTimeout(() => {
+          el.copyTimestampBtn.textContent = 'Copy timestamp';
+        }, 1500);
+      });
+    }
+
+    document.addEventListener('keydown', (e) => {
+      const tag = document.activeElement && document.activeElement.tagName;
+      const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+
+      if (e.key === '/' && !inInput && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault();
+        el.searchInput.focus();
+        return;
+      }
+
+      const activeTag = document.activeElement ? document.activeElement.tagName : '';
+      const onInteractiveBtn = activeTag === 'BUTTON' || activeTag === 'A' || activeTag === 'SELECT';
+      if (!inInput && !state.isWatchingLive && state.activeVodId && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (e.key === 'j' || e.key === 'J' || e.key === 'ArrowLeft') {
+          e.preventDefault();
+          e.stopPropagation();
+          skipActiveVodBy(-10);
+        } else if (e.key === 'l' || e.key === 'L' || e.key === 'ArrowRight') {
+          e.preventDefault();
+          e.stopPropagation();
+          skipActiveVodBy(30);
+        } else if (e.key === 'c' || e.key === 'C') {
+          e.preventDefault();
+          copyCurrentTimestampLink();
+        } else if ((e.key === 'k' || e.key === 'K' || (e.key === ' ' && !onInteractiveBtn)) && activeVideoEl) {
+          e.preventDefault();
+          if (activeVideoEl.paused) {
+            const p = activeVideoEl.play();
+            if (p && typeof p.catch === 'function') p.catch(() => {});
+          } else {
+            activeVideoEl.pause();
+          }
+        } else if ((e.key === 'm' || e.key === 'M') && activeVideoEl) {
+          e.preventDefault();
+          activeVideoEl.muted = !activeVideoEl.muted;
+        } else if ((e.key === 'f' || e.key === 'F') && activeVideoEl) {
+          e.preventDefault();
+          try {
+            if (document.fullscreenElement) document.exitFullscreen();
+            else if (el.monitorViewport.requestFullscreen) el.monitorViewport.requestFullscreen();
+          } catch (_) {}
+        }
+      }
+    });
+
+    window.addEventListener('pagehide', flushActiveVodProgress);
+    window.addEventListener('beforeunload', flushActiveVodProgress);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') flushActiveVodProgress();
+    });
+
+    window.addEventListener('popstate', () => {
+      const route = parseInitialRoute();
+      if (route.vodId) {
+        selectVod(route.vodId, route.partIndex, {
+          skipUrlSync: true,
+          explicitPart: route.partIndex > 0,
+          timestampSec: route.timestampSec,
+        });
+      }
+    });
+  }
+
+  async function loadCatalog() {
+    try {
+      const resp = await fetch('/api/catalog', {
+        headers: { Accept: 'application/json' },
+        cache: 'no-store',
+      });
+      if (!resp.ok) {
+        throw new Error(`HTTP ${resp.status}`);
+      }
+      const data = await resp.json();
+      state.catalog = data;
+      state.vods = Array.isArray(data.vods) ? data.vods : [];
+
+      renderStats();
+      populateCategoryFilter();
+      populateMonthFilter();
+      await loadYouTubePlaylists();
+      applyFiltersAndRender();
+
+      const route = parseInitialRoute();
+      if (route.vodId && state.vods.some((v) => String(v.vod_id) === String(route.vodId))) {
+        selectVod(route.vodId, route.partIndex, {
+          replaceUrl: true,
+          explicitPart: route.partIndex > 0,
+          timestampSec: route.timestampSec,
+        });
+      } else if (!state.isWatchingLive && state.filteredVods.length > 0) {
+        selectVod(state.filteredVods[0].vod_id, 0, { skipUrlSync: true });
+      } else if (!state.isWatchingLive) {
+        el.deckSection.hidden = true;
+      }
+      updateYouTubePlaylistsPanelVisibility();
+    } catch (err) {
+      el.catalogState.hidden = false;
+      el.catalogState.innerHTML = `
+        <p class="state-slate-title">Unable to load streams</p>
+        <p class="state-slate-copy">${escapeHtml(err.message)}</p>
+      `;
+    }
+  }
+
+  /* ------------------------------------------------------------------------
+     On-Card Live Pipeline Progress & Speed Tracker
+     ------------------------------------------------------------------------ */
+
+  let activeProgress = null;
+  let wasProgressActive = false;
+
+  function formatBytes(bytes) {
+    const b = Number(bytes) || 0;
+    if (b >= 1024 ** 3) return `${(b / (1024 ** 3)).toFixed(1)} GB`;
+    if (b >= 1024 ** 2) return `${(b / (1024 ** 2)).toFixed(0)} MB`;
+    if (b >= 1024) return `${(b / 1024).toFixed(0)} KB`;
+    return `${b} B`;
+  }
+
+  function formatSpeed(bps) {
+    const v = Number(bps) || 0;
+    if (v <= 0) return '';
+    if (v >= 1024 ** 2) return `${(v / (1024 ** 2)).toFixed(1)} MB/s`;
+    return `${(v / 1024).toFixed(0)} KB/s`;
+  }
+
+  function shortStageLabel(p) {
+    const st = String(p.stage || '');
+    if (st === 'downloading_chat') return 'Chat';
+    if (st === 'downloading_video' || st === 'downloading') return 'Downloading';
+    if (st === 'recording_live') return 'Live Rec';
+    if (st === 'uploading_r2') return 'R2 HLS';
+    if (st === 'detecting_intro') return 'Intro Scan';
+    if (st === 'generating_sprites') return 'Previews';
+    if (st === 'splitting') return 'Splitting';
+    if (st === 'muting_copyright') return 'Muting Claims';
+    if (st === 'uploading') {
+      const m = String(p.detail || '').match(/Part\s+\d+\/\d+/i);
+      return m ? `Up ${m[0].replace(/^Part\s+/i, "")}` : 'Uploading';
+    }
+    return 'Processing';
+  }
+
+  function applyProgressToDom() {
+    const p = activeProgress;
+    const targetId = p && p.active && p.vod_id ? String(p.vod_id) : null;
+
+    if (el.catalogGrid) {
+      const existingSynthetic = el.catalogGrid.querySelector('.vod-card--synthetic');
+      const hasRealCard = targetId
+        ? Boolean(el.catalogGrid.querySelector(`.vod-card:not(.vod-card--synthetic)[data-vod-id="${CSS.escape(targetId)}"]`))
+        : false;
+
+      if (targetId && !hasRealCard) {
+        if (!existingSynthetic || existingSynthetic.dataset.vodId !== targetId) {
+          if (existingSynthetic) existingSynthetic.remove();
+          const synth = document.createElement('article');
+          synth.className = 'vod-card vod-card--synthetic has-active-progress';
+          synth.dataset.vodId = targetId;
+          synth.innerHTML = `
+            <div class="vod-thumb-wrap">
+              <div class="vod-thumb-fallback">Live Recording</div>
+              <span class="vod-badge vod-badge--pending">In Progress</span>
+              <div class="vod-card-progress">
+                <span class="vod-card-progress-pill">
+                  <span class="vod-card-progress-dot" aria-hidden="true"></span>
+                  <span class="vod-card-progress-text"></span>
+                </span>
+                <div class="vod-card-progress-track">
+                  <div class="vod-card-progress-fill is-indeterminate" style="width: 0%"></div>
+                </div>
+              </div>
+            </div>
+            <div class="vod-body">
+              <h3 class="vod-title">${escapeHtml(p.title || 'Live Stream')}</h3>
+              <p class="vod-date-sub">${escapeHtml(p.detail || 'Recording live stream')}</p>
+            </div>
+          `;
+          el.catalogGrid.hidden = false;
+          el.catalogState.hidden = true;
+          el.catalogGrid.prepend(synth);
+        }
+      } else if (existingSynthetic) {
+        existingSynthetic.remove();
+      }
+    }
+
+    const cards = el.catalogGrid ? el.catalogGrid.querySelectorAll('.vod-card') : [];
+    cards.forEach((card) => {
+      const wrap = card.querySelector('.vod-card-progress');
+      if (!wrap) return;
+
+      if (!targetId || card.dataset.vodId !== targetId) {
+        wrap.hidden = true;
+        card.classList.remove('has-active-progress');
+        return;
+      }
+
+      wrap.hidden = false;
+      card.classList.add('has-active-progress');
+
+      const textEl = wrap.querySelector('.vod-card-progress-text');
+      const fillEl = wrap.querySelector('.vod-card-progress-fill');
+      const hasPct = typeof p.percent === 'number' && Number.isFinite(p.percent);
+      const clamped = hasPct ? Math.max(0, Math.min(100, p.percent)) : null;
+
+      const bits = [shortStageLabel(p)];
+      if (clamped !== null) bits.push(`${clamped.toFixed(0)}%`);
+      const spd = formatSpeed(p.speed_bps);
+      if (spd) {
+        bits.push(spd);
+      } else if (p.bytes_done) {
+        bits.push(formatBytes(p.bytes_done));
+      }
+
+      if (textEl) textEl.textContent = bits.join(' · ');
+      if (fillEl) {
+        if (clamped !== null) {
+          fillEl.classList.remove('is-indeterminate');
+          fillEl.style.width = `${clamped}%`;
+        } else {
+          fillEl.classList.add('is-indeterminate');
+        }
+      }
+    });
+
+    // Also update active player placeholder if user has this processing VOD selected
+    const slate = el.monitorViewport ? el.monitorViewport.querySelector('.vault-slate') : null;
+    if (slate) {
+      const vp = slate.querySelector('.vault-progress');
+      if (vp) {
+        if (!targetId || slate.dataset.vodId !== targetId) {
+          vp.hidden = true;
+        } else {
+          vp.hidden = false;
+          const leftEl = vp.querySelector('.vault-progress-left');
+          const rightEl = vp.querySelector('.vault-progress-right');
+          const fillEl = vp.querySelector('.vod-card-progress-fill');
+          const hasPct = typeof p.percent === 'number' && Number.isFinite(p.percent);
+          const clamped = hasPct ? Math.max(0, Math.min(100, p.percent)) : null;
+
+          const rightBits = [];
+          if (p.bytes_done) rightBits.push(formatBytes(p.bytes_done));
+          const spd = formatSpeed(p.speed_bps);
+          if (spd) rightBits.push(spd);
+          if (clamped !== null) rightBits.push(`${clamped.toFixed(0)}%`);
+
+          if (leftEl) leftEl.textContent = p.detail || shortStageLabel(p);
+          if (rightEl) rightEl.textContent = rightBits.join(' · ');
+          if (fillEl) {
+            if (clamped !== null) {
+              fillEl.classList.remove('is-indeterminate');
+              fillEl.style.width = `${clamped}%`;
+            } else {
+              fillEl.classList.add('is-indeterminate');
+            }
+          }
+        }
+      }
+    }
+  }
+
+  async function pollPipelineProgress() {
+    try {
+      const resp = await fetch('/api/progress', {
+        headers: { Accept: 'application/json' },
+        cache: 'no-store',
+      });
+      if (!resp.ok) return;
+      const p = await resp.json();
+
+      if (!p || !p.active) {
+        activeProgress = null;
+        applyProgressToDom();
+        if (wasProgressActive) {
+          wasProgressActive = false;
+          loadCatalog();
+        }
+        return;
+      }
+
+      wasProgressActive = true;
+      activeProgress = p;
+      applyProgressToDom();
+    } catch (_) {}
+  }
+
+  /* ------------------------------------------------------------------------
+     Live on Twitch Indicator & Auto-Loaded Main Stream Embed
+     ------------------------------------------------------------------------ */
+
+  function getTwitchAuth() {
+    try {
+      const raw = localStorage.getItem('vods_twitch_auth');
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || !parsed.token || !parsed.login) return null;
+      if (parsed.expiresAt && Date.now() > parsed.expiresAt) {
+        localStorage.removeItem('vods_twitch_auth');
+        return null;
+      }
+      return parsed;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function clearTwitchAuth() {
+    try { localStorage.removeItem('vods_twitch_auth'); } catch (_) {}
+  }
+
+  let pendingDeleteVod = null;
+
+  async function refreshAdminAccess() {
+    const adminBadge = document.getElementById('twitch-admin-badge');
+    const auth = getTwitchAuth();
+    let nextIsAdmin = false;
+    if (auth && auth.token) {
+      try {
+        const resp = await fetch('/api/admin/me', {
+          headers: {
+            Accept: 'application/json',
+            Authorization: `Bearer ${auth.token}`,
+          },
+          cache: 'no-store',
+        });
+        if (resp.ok) {
+          const data = await resp.json();
+          nextIsAdmin = Boolean(data && data.is_admin);
+        }
+      } catch (_) {}
+    }
+    const changed = state.isAdmin !== nextIsAdmin;
+    state.isAdmin = nextIsAdmin;
+    if (adminBadge) adminBadge.hidden = !nextIsAdmin;
+    if (changed) {
+      renderCatalogViews();
+      if (!state.isWatchingLive && state.activeVodId) {
+        const currentVod = state.vods.find((v) => String(v.vod_id) === String(state.activeVodId));
+        if (currentVod) renderDeck(currentVod, state.activePartIndex);
+      }
+    }
+  }
+
+  function updateHeaderAuthUi() {
+    const loginBtn = document.getElementById('twitch-login-btn');
+    const userPill = document.getElementById('twitch-user-pill');
+    const userName = document.getElementById('twitch-user-name');
+    const adminBadge = document.getElementById('twitch-admin-badge');
+    if (!loginBtn && !userPill) return;
+
+    const auth = getTwitchAuth();
+    if (auth) {
+      if (loginBtn) loginBtn.hidden = true;
+      if (userPill) userPill.hidden = false;
+      if (userName) userName.textContent = auth.login;
+      refreshAdminAccess();
+    } else {
+      if (loginBtn) loginBtn.hidden = false;
+      if (userPill) userPill.hidden = true;
+      if (userName) userName.textContent = '';
+      if (adminBadge) adminBadge.hidden = true;
+      if (state.isAdmin) {
+        state.isAdmin = false;
+        renderCatalogViews();
+      }
+    }
+  }
+
+  function closeDeleteVodModal() {
+    const modal = document.getElementById('delete-vod-modal');
+    const errEl = document.getElementById('delete-vod-modal-error');
+    const confirmBtn = document.getElementById('delete-vod-confirm-btn');
+    pendingDeleteVod = null;
+    if (errEl) {
+      errEl.hidden = true;
+      errEl.textContent = '';
+    }
+    if (confirmBtn) {
+      confirmBtn.disabled = false;
+      confirmBtn.textContent = 'Delete Permanently';
+    }
+    if (modal) modal.hidden = true;
+  }
+
+  function openDeleteVodModal(vod) {
+    if (!state.isAdmin || !vod) return;
+    const modal = document.getElementById('delete-vod-modal');
+    const descEl = document.getElementById('delete-vod-modal-desc');
+    const errEl = document.getElementById('delete-vod-modal-error');
+    const ytCheck = document.getElementById('delete-vod-yt-check');
+    if (!modal) return;
+    pendingDeleteVod = vod;
+    if (descEl) {
+      descEl.textContent = `"${vod.title || vod.vod_id}" will be permanently deleted from tenzinvods.com, Backblaze B2, and YouTube.`;
+    }
+    if (ytCheck) ytCheck.checked = true;
+    if (errEl) {
+      errEl.hidden = true;
+      errEl.textContent = '';
+    }
+    modal.hidden = false;
+  }
+
+  async function executeDeleteVod() {
+    if (!pendingDeleteVod) return;
+    const auth = getTwitchAuth();
+    const errEl = document.getElementById('delete-vod-modal-error');
+    const confirmBtn = document.getElementById('delete-vod-confirm-btn');
+    const ytCheck = document.getElementById('delete-vod-yt-check');
+    if (!auth || !auth.token) {
+      if (errEl) {
+        errEl.textContent = 'Your Twitch session expired. Please log in again.';
+        errEl.hidden = false;
+      }
+      return;
+    }
+
+    const vodId = String(pendingDeleteVod.vod_id);
+    const deleteYoutube = true;
+    if (confirmBtn) {
+      confirmBtn.disabled = true;
+      confirmBtn.textContent = 'Deleting…';
+    }
+    if (errEl) errEl.hidden = true;
+
+    try {
+      const resp = await fetch(`/api/admin/vods/${encodeURIComponent(vodId)}`, {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          Authorization: `Bearer ${auth.token}`,
+        },
+        body: JSON.stringify({ delete_youtube: deleteYoutube }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || !data.ok) {
+        throw new Error(data.message || data.error || `Delete failed (${resp.status})`);
+      }
+
+      const wasWatchingThis = !state.isWatchingLive && String(state.activeVodId) === vodId;
+      state.vods = state.vods.filter((v) => String(v.vod_id) !== vodId);
+      chatCache.delete(vodId);
+      closeDeleteVodModal();
+      populateCategoryFilter();
+      populateMonthFilter();
+      applyFiltersAndRender();
+
+      if (wasWatchingThis) {
+        state.activeVodId = null;
+        state.userSelectedVod = false;
+        if (window.location.pathname.startsWith('/vod/')) {
+          try { window.history.replaceState({}, '', '/'); } catch (_) {}
+        }
+        if (state.liveData && state.liveData.live) {
+          selectLiveStream(state.liveData);
+        } else if (state.vods.length > 0) {
+          selectVod(state.vods[0].vod_id, 0);
+        } else {
+          destroyChatPlayer();
+          el.deckSection.hidden = true;
+        }
+      }
+    } catch (err) {
+      if (errEl) {
+        errEl.textContent = err && err.message ? err.message : 'Failed to delete stream.';
+        errEl.hidden = false;
+      }
+      if (confirmBtn) {
+        confirmBtn.disabled = false;
+        confirmBtn.textContent = 'Delete Permanently';
+      }
+    }
+  }
+
+  function disconnectLiveChatWs() {
+    if (liveChatReconnectTimer) {
+      clearTimeout(liveChatReconnectTimer);
+      liveChatReconnectTimer = null;
+    }
+    if (liveChatWs) {
+      try {
+        liveChatWs.onclose = null;
+        liveChatWs.close();
+      } catch (_) {}
+      liveChatWs = null;
+    }
+  }
+
+  function parseIrcTags(rawTagStr) {
+    const tags = {};
+    if (!rawTagStr) return tags;
+    rawTagStr.split(';').forEach((pair) => {
+      const eq = pair.indexOf('=');
+      if (eq > 0) {
+        tags[pair.slice(0, eq)] = pair.slice(eq + 1);
+      }
+    });
+    return tags;
+  }
+
+  function renderLiveMessageWithEmotes(bodyText, twitchEmotesTag) {
+    const chars = Array.from(bodyText);
+    const ranges = [];
+    if (twitchEmotesTag) {
+      twitchEmotesTag.split('/').forEach((entry) => {
+        const colon = entry.indexOf(':');
+        if (colon <= 0) return;
+        const emoteId = entry.slice(0, colon);
+        const spans = entry.slice(colon + 1).split(',');
+        spans.forEach((span) => {
+          const [sStr, eStr] = span.split('-');
+          const start = parseInt(sStr, 10);
+          const end = parseInt(eStr, 10);
+          if (Number.isFinite(start) && Number.isFinite(end) && end >= start) {
+            ranges.push({ start, end, id: emoteId });
+          }
+        });
+      });
+    }
+    ranges.sort((a, b) => a.start - b.start);
+
+    const html = [];
+    let cursor = 0;
+    for (let i = 0; i < ranges.length; i += 1) {
+      const r = ranges[i];
+      if (r.start < cursor) continue;
+      if (r.start > cursor) {
+        html.push(renderTextWithThirdPartyEmotes(chars.slice(cursor, r.start).join('')));
+      }
+      const alt = escapeHtml(chars.slice(r.start, r.end + 1).join(''));
+      const eid = encodeURIComponent(r.id);
+      html.push(
+        `<img class="chat-emote" src="https://static-cdn.jtvnw.net/emoticons/v2/${eid}/default/dark/1.0" alt="${alt}" title="${alt}" loading="lazy">`
+      );
+      cursor = r.end + 1;
+    }
+    if (cursor < chars.length) {
+      html.push(renderTextWithThirdPartyEmotes(chars.slice(cursor).join('')));
+    }
+    return html.join('');
+  }
+
+  function appendLiveChatLine(displayName, rawColor, bodyHtml) {
+    if (!el.chatSidebarList || !state.isWatchingLive) return;
+    const empty = el.chatSidebarList.querySelector('.chat-sidebar-empty');
+    if (empty) empty.remove();
+
+    const nearBottom =
+      el.chatSidebarList.scrollHeight - el.chatSidebarList.scrollTop - el.chatSidebarList.clientHeight < 60;
+
+    const p = document.createElement('p');
+    p.className = 'chat-msg';
+    const color = pickChatColor(displayName, rawColor);
+    p.innerHTML = `<span class="chat-user" style="color:${color}">${escapeHtml(displayName)}:</span><span class="chat-text">${bodyHtml}</span>`;
+    el.chatSidebarList.appendChild(p);
+
+    while (el.chatSidebarList.children.length > 150) {
+      el.chatSidebarList.firstElementChild.remove();
+    }
+    if (nearBottom) {
+      el.chatSidebarList.scrollTop = el.chatSidebarList.scrollHeight;
+    }
+  }
+
+  function connectLiveChatWs(channelLogin) {
+    disconnectLiveChatWs();
+    if (!el.chatSidebarList) return;
+    el.chatSidebarList.classList.remove('is-live-embed');
+    el.chatSidebarList.innerHTML = '<div class="chat-sidebar-empty">Connecting to live Twitch chat (7TV enabled)…</div>';
+
+    try {
+      const ws = new WebSocket('wss://irc-ws.chat.twitch.tv:443');
+      liveChatWs = ws;
+
+      ws.onopen = () => {
+        if (ws !== liveChatWs) return;
+        const auth = getTwitchAuth();
+        ws.send('CAP REQ :twitch.tv/tags twitch.tv/commands');
+        if (auth) {
+          ws.send(`PASS oauth:${auth.token}`);
+          ws.send(`NICK ${auth.login}`);
+        } else {
+          const anonNick = `justinfan${Math.floor(10000 + Math.random() * 89999)}`;
+          ws.send('PASS SCHMOOPIIE');
+          ws.send(`NICK ${anonNick}`);
+        }
+        ws.send(`JOIN #${channelLogin}`);
+        if (el.chatSidebarList && el.chatSidebarList.querySelector('.chat-sidebar-empty')) {
+          el.chatSidebarList.innerHTML = '<div class="chat-sidebar-empty">Connected to live chat (7TV enabled)</div>';
+        }
+      };
+
+      ws.onmessage = (evt) => {
+        if (ws !== liveChatWs || !state.isWatchingLive) return;
+        const lines = String(evt.data || '').split('\r\n');
+        lines.forEach((line) => {
+          if (!line) return;
+          if (line.startsWith('PING ')) {
+            try { ws.send(`PONG ${line.slice(5)}`); } catch (_) {}
+            return;
+          }
+          if (line.includes('Login authentication failed') || line.includes('Improperly formatted auth')) {
+            clearTwitchAuth();
+                  return;
+          }
+          const privIdx = line.indexOf(' PRIVMSG #');
+          if (privIdx === -1) return;
+          const msgSep = line.indexOf(' :', privIdx);
+          if (msgSep === -1) return;
+
+          let tags = {};
+          if (line.startsWith('@')) {
+            const firstSpace = line.indexOf(' ');
+            if (firstSpace > 1) {
+              tags = parseIrcTags(line.slice(1, firstSpace));
+            }
+          }
+          let body = line.slice(msgSep + 2);
+          if (body.startsWith('\x01ACTION ') && body.endsWith('\x01')) {
+            body = body.slice(8, -1);
+          }
+
+          const displayName = tags['display-name'] || 'Viewer';
+          const color = tags.color || '';
+          const bodyHtml = renderLiveMessageWithEmotes(body, tags.emotes || '');
+          appendLiveChatLine(displayName, color, bodyHtml);
+        });
+      };
+
+      ws.onclose = () => {
+        if (ws !== liveChatWs) return;
+        liveChatWs = null;
+        if (state.isWatchingLive) {
+          liveChatReconnectTimer = setTimeout(() => {
+            if (state.isWatchingLive) connectLiveChatWs(channelLogin);
+          }, 3000);
+        }
+      };
+    } catch (_) {
+      el.chatSidebarList.innerHTML = '<div class="chat-sidebar-empty">Unable to connect to live chat.</div>';
+    }
+  }
+
+  function selectLiveStream(liveData, opts) {
+    const options = opts || {};
+    if (!liveData || !liveData.live) return;
+
+    const isFallback = Boolean(liveData.is_fallback);
+    const channelLogin = (
+      (liveData.channel || el.body.dataset.channel || 'tenzinniznet').trim().replace(/^@/, '').toLowerCase()
+    );
+    const alreadySameChannel = state.isWatchingLive && state.activeLiveChannel === channelLogin;
+    const parentHost = window.location.hostname || 'tenzinvods.com';
+
+    state.isWatchingLive = true;
+    state.activeLiveChannel = channelLogin;
+    state.activeVodId = null;
+    el.deckSection.hidden = false;
+    if (el.copyTimestampBtn) el.copyTimestampBtn.hidden = true;
+    if (el.theaterStage) el.theaterStage.classList.add('is-live-stream');
+    if (el.monitorViewport && !alreadySameChannel) {
+      el.monitorViewport.classList.remove('is-controls-visible', 'is-cursor-hidden');
+    }
+
+    const liveTitle = liveData.title || `${liveData.channel || channelLogin} on Twitch`;
+    const badgeHtml = isFallback
+      ? '<span class="live-inline-badge live-inline-badge--rerun">24/7</span>'
+      : '<span class="live-inline-badge">LIVE</span>';
+    el.deckTitle.innerHTML = `${badgeHtml}${escapeHtml(liveTitle)}`;
+
+    const subheaderEl = document.getElementById('deck-streamed-subheader');
+    if (subheaderEl) {
+      const hasViewers = typeof liveData.viewers === 'number' && liveData.viewers > 0;
+      if (hasViewers) {
+        subheaderEl.innerHTML = `<span id="deck-date" class="mono-num">${escapeHtml(liveData.viewers.toLocaleString())}</span> watching`;
+      } else {
+        subheaderEl.innerHTML = isFallback ? '24/7 Rerun Stream' : 'Live now on Twitch';
+      }
+    }
+
+    const cleanGame = (liveData.game || '').trim();
+    const submetaDot = document.querySelector('.player-submeta .meta-dot');
+    el.deckGame.textContent = cleanGame || (isFallback ? '24/7 Rerun' : 'Live Stream');
+    el.deckDuration.textContent = '';
+    el.deckDuration.hidden = true;
+    if (submetaDot) submetaDot.hidden = true;
+    el.monitorReelIndicator.hidden = true;
+    el.tapeSelectorPanel.hidden = true;
+    el.tapeSelectorGrid.innerHTML = '';
+
+    const twitchUrl = liveData.url || `https://www.twitch.tv/${encodeURIComponent(channelLogin)}`;
+    el.deckLinks.innerHTML = `<a class="btn-subtle" href="${escapeHtml(twitchUrl)}" target="_blank" rel="noopener noreferrer">Watch on Twitch &nearr;</a>`;
+
+    // Finalize `#theater-stage` grid columns (`is-live-stream` + chat sidebar)
+    // and snap into view BEFORE mounting the Twitch iframe so Chrome's IOv2
+    // (`trackVisibility: true, delay: 1000`, `viewport_threshold: 0.5`) sees
+    // an unclipped, unoccluded, 100%-in-viewport iframe from frame 0.
+    updateChatToggleUi();
+    if (options.scrollToDeck) {
+      try {
+        el.deckSection.scrollIntoView({ behavior: 'auto', block: 'start' });
+      } catch (_) {}
+    }
+
+    if (!alreadySameChannel) {
+      chatRenderNonce += 1;
+      const liveNonce = chatRenderNonce;
+      destroyChatPlayer();
+      state.chatComments = null;
+
+      if (el.chatSidebar) {
+        el.chatSidebar.classList.add('is-live-chat');
+      }
+      if (el.chatSidebarList) {
+        const chatSrc = `https://www.twitch.tv/embed/${encodeURIComponent(channelLogin)}/chat?parent=${encodeURIComponent(parentHost)}&darkpopout`;
+        el.chatSidebarList.classList.add('is-live-embed');
+        el.chatSidebarList.innerHTML = `
+          <iframe
+            class="live-chat-iframe"
+            src="${chatSrc}"
+            title="${escapeHtml(channelLogin)} live Twitch chat"
+          ></iframe>
+        `;
+      }
+
+      const mountLiveTwitchPlayer = () => {
+        if (liveNonce !== chatRenderNonce || !state.isWatchingLive) return;
+
+        const svVol = getSavedVolume();
+        const targetVol = svVol.volume > 0 ? svVol.volume : svVol.lastVolume > 0 ? svVol.lastVolume : 0.8;
+
+        if (window.Twitch && typeof window.Twitch.Player === 'function') {
+          const mountId = `twitch-live-${liveNonce}`;
+          el.monitorViewport.innerHTML = `<div id="${mountId}" class="monitor-iframe"></div>`;
+          try {
+            // Mount with `allow="autoplay"`, `muted: false`, and `volume: targetVol`
+            // directly in the iframe query string. With `.theater-stage.is-live-stream`
+            // unclipping `.player-frame` and elevating it (`z-index: 2`) above
+            // `#chat-sidebar`'s `box-shadow`, Chrome IOv2 reports `isVisible: true`:
+            // - When sound is allowed (Firefox, high-MEI Chrome, or sticky activation
+            //   on `tenzinvods.com`), Twitch autoplays immediately WITH SOUND.
+            // - When Chrome blocks cold unmuted audio, Twitch's own `player-core`
+            //   (`onSinkStop`) natively falls back to muted playback (`paused: false`)
+            //   without freezing.
+            // Never call `tp.setMuted(true)` on timers (which forcibly remutes
+            // buffering/unmuted streams) and never call `tp.setMuted(false)` from
+            // outer-window `pointerdown` (which lacks cross-origin iframe user
+            // activation in Chrome and causes Chrome to pause `<video>`).
+            let tp;
+            const ALLOW_TWITCH_IFRAME = 'autoplay; fullscreen; encrypted-media; picture-in-picture';
+            const injectAllow = (node) => {
+              try {
+                if (node && node.tagName === 'IFRAME') {
+                  node.setAttribute('allow', ALLOW_TWITCH_IFRAME);
+                }
+              } catch (_) {}
+            };
+            const origAppendChild = Node.prototype.appendChild;
+            const origAppend = Element.prototype.append;
+            const origInsertBefore = Node.prototype.insertBefore;
+            Node.prototype.appendChild = function (child) {
+              injectAllow(child);
+              return origAppendChild.call(this, child);
+            };
+            Element.prototype.append = function (...nodes) {
+              nodes.forEach(injectAllow);
+              return origAppend.apply(this, nodes);
+            };
+            Node.prototype.insertBefore = function (child, ref) {
+              injectAllow(child);
+              return origInsertBefore.call(this, child, ref);
+            };
+            try {
+              tp = new window.Twitch.Player(mountId, {
+                channel: channelLogin,
+                parent: [parentHost],
+                width: '100%',
+                height: '100%',
+                autoplay: true,
+                muted: false,
+                volume: targetVol,
+              });
+              liveTwitchPlayer = tp;
+            } finally {
+              Node.prototype.appendChild = origAppendChild;
+              Element.prototype.append = origAppend;
+              Node.prototype.insertBefore = origInsertBefore;
+            }
+            const mountEl = document.getElementById(mountId);
+            const innerIframe = mountEl ? mountEl.querySelector('iframe') : null;
+            if (innerIframe) {
+              innerIframe.classList.add('monitor-iframe');
+              innerIframe.setAttribute('allow', ALLOW_TWITCH_IFRAME);
+            }
+
+            let startedPlaying = false;
+            let observedUnmuted = false;
+            const markPlaying = () => {
+              startedPlaying = true;
+            };
+
+            ['PLAYING', 'PLAY', 'VIDEO_PLAY'].forEach((ev) => {
+              if (window.Twitch.Player[ev]) {
+                tp.addEventListener(window.Twitch.Player[ev], markPlaying);
+              }
+            });
+
+            let readyHandled = false;
+            const onReady = () => {
+              if (readyHandled || liveNonce !== chatRenderNonce || !state.isWatchingLive) return;
+              readyHandled = true;
+              try {
+                if (typeof tp.setVolume === 'function') tp.setVolume(targetVol);
+              } catch (_) {}
+
+              // Single play-only safety retry after Twitch's IOv2 ~1000ms
+              // observation delay if the player is still sitting in `Idle` or
+              // `Ready` (never while `Buffering` or `Playing`, and never muting).
+              setTimeout(() => {
+                if (liveNonce !== chatRenderNonce || !state.isWatchingLive || startedPlaying) return;
+                try {
+                  const st =
+                    typeof tp.getPlayerState === 'function' ? tp.getPlayerState() : null;
+                  const pb = st && st.playback ? String(st.playback) : '';
+                  if (!st || pb === 'Idle' || pb === 'Ready') {
+                    if (typeof tp.play === 'function') tp.play();
+                  }
+                } catch (_) {}
+              }, 2200);
+
+              if (liveVolumePollTimer) clearInterval(liveVolumePollTimer);
+              liveVolumePollTimer = setInterval(() => {
+                if (liveNonce !== chatRenderNonce || !state.isWatchingLive) return;
+                try {
+                  if (typeof tp.getPlayerState !== 'function') return;
+                  const st = tp.getPlayerState();
+                  if (!st || st.playback !== 'Playing') return;
+                  if (typeof tp.getVolume !== 'function' || typeof tp.getMuted !== 'function') return;
+                  const v = Number(tp.getVolume());
+                  if (!Number.isFinite(v)) return;
+                  const isMuted = Boolean(tp.getMuted());
+                  if (!isMuted) {
+                    observedUnmuted = true;
+                    setLiveUnmutedFlag(true);
+                    if (v > 0) saveVolumeSetting(v, false);
+                  } else if (observedUnmuted) {
+                    // Only persist `muted: true` if the viewer intentionally
+                    // muted an unmuted live stream (never overwrite saved VOD
+                    // volume with browser cold-load AUDIO_BLOCKED auto-mute).
+                    setLiveUnmutedFlag(false);
+                    saveVolumeSetting(v, true);
+                  }
+                } catch (_) {}
+              }, 2000);
+            };
+
+            ['READY', 'VIDEO_READY'].forEach((ev) => {
+              if (window.Twitch.Player[ev]) {
+                tp.addEventListener(window.Twitch.Player[ev], onReady);
+              }
+            });
+          } catch (_) {}
+        } else {
+          const playerSrc = `https://player.twitch.tv/?channel=${encodeURIComponent(channelLogin)}&parent=${encodeURIComponent(parentHost)}&autoplay=true&muted=false&volume=${encodeURIComponent(targetVol.toFixed(2))}`;
+          el.monitorViewport.innerHTML = `
+            <iframe
+              class="monitor-iframe"
+              src="${playerSrc}"
+              title="${escapeHtml(liveTitle)}"
+              allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+              allowfullscreen
+            ></iframe>
+          `;
+        }
+      };
+
+      mountLiveTwitchPlayer();
+      renderCatalogViews();
+    }
+  }
+
+  function restoreDateSubheaderDom() {
+    if (!state.isWatchingLive && el.theaterStage) {
+      el.theaterStage.classList.remove('is-live-stream');
+    }
+    const subheaderEl = document.getElementById('deck-streamed-subheader');
+    if (subheaderEl && !subheaderEl.textContent.startsWith('Streamed ')) {
+      subheaderEl.innerHTML = 'Streamed <span id="deck-date" class="mono-num">--</span>';
+      el.deckDate = document.getElementById('deck-date');
+    }
+    const submetaDot = document.querySelector('.player-submeta .meta-dot');
+    if (submetaDot) submetaDot.hidden = false;
+    if (el.deckDuration) el.deckDuration.hidden = false;
+  }
+
+  async function pollTwitchLive() {
+    const twitchBtn = document.getElementById('header-twitch-link');
+
+    try {
+      const resp = await fetch('/api/live', {
+        headers: { Accept: 'application/json' },
+      });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      state.liveData = data && data.live ? data : null;
+
+      if (!data || !data.live) {
+        if (twitchBtn) {
+          twitchBtn.classList.remove('is-live');
+          twitchBtn.title = 'Twitch';
+        }
+        const fb = data && data.fallback_live && data.fallback_live.live ? data.fallback_live : null;
+        if (fb) {
+          const route = parseInitialRoute();
+          if (state.isWatchingLive || (!route.vodId && !state.userSelectedVod)) {
+            selectLiveStream(fb);
+          }
+        }
+        return;
+      }
+
+      if (twitchBtn) {
+        twitchBtn.classList.add('is-live');
+        if (data.url) twitchBtn.href = data.url;
+        const tip = ['LIVE on Twitch'];
+        if (data.game) tip.push(data.game);
+        if (typeof data.viewers === 'number' && data.viewers > 0) {
+          tip.push(`${data.viewers.toLocaleString()} watching`);
+        }
+        if (data.title) tip.push(`— ${data.title}`);
+        twitchBtn.title = tip.join(' · ');
+      }
+
+      // Auto-load the live stream as the main video on home page (unless viewing a deep-linked or user-clicked VOD)
+      const route = parseInitialRoute();
+      if (state.isWatchingLive || (!route.vodId && !state.userSelectedVod)) {
+        selectLiveStream(data);
+      }
+    } catch (_) {}
+  }
+
+  // Clicking the live Twitch top-bar button switches the main player to the embedded live stream
+  const headerTwitchEl = document.getElementById('header-twitch-link');
+  if (headerTwitchEl) {
+    headerTwitchEl.addEventListener('click', (e) => {
+      if (state.liveData && state.liveData.live) {
+        e.preventDefault();
+        state.userSelectedVod = false;
+        selectLiveStream(state.liveData, { scrollToDeck: true });
+      }
+    });
+  }
+
+  // Restore "Streamed DD/MM/YYYY" subheader when switching from live stream back to a VOD
+  const origRenderDeck = renderDeck;
+  renderDeck = function (vod, partIndex, opts) {
+    restoreDateSubheaderDom();
+    return origRenderDeck(vod, partIndex, opts);
+  };
+
+  const twitchLoginBtn = document.getElementById('twitch-login-btn');
+  if (twitchLoginBtn) {
+    twitchLoginBtn.addEventListener('click', () => {
+      const clientId = ((el.body && el.body.dataset && el.body.dataset.twitchClientId) || '').trim();
+      if (!clientId) return;
+      const stateVal = Math.random().toString(36).slice(2) + Date.now().toString(36);
+      try { sessionStorage.setItem('twitch_oauth_state', stateVal); } catch (_) {}
+      const redirectUri = `${window.location.origin}/auth/twitch/callback`;
+      const url =
+        `https://id.twitch.tv/oauth2/authorize?client_id=${encodeURIComponent(clientId)}` +
+        `&redirect_uri=${encodeURIComponent(redirectUri)}` +
+        `&response_type=token&scope=chat%3Aread+chat%3Aedit&state=${encodeURIComponent(stateVal)}`;
+      window.location.href = url;
+    });
+  }
+
+  const twitchLogoutBtn = document.getElementById('twitch-logout-btn');
+  if (twitchLogoutBtn) {
+    twitchLogoutBtn.addEventListener('click', () => {
+      clearTwitchAuth();
+      updateHeaderAuthUi();
+    });
+  }
+
+  const chatSendForm = document.getElementById('chat-send-form');
+  const chatSendInput = document.getElementById('chat-send-input');
+  if (chatSendForm && chatSendInput) {
+    chatSendForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const text = chatSendInput.value.trim();
+      const auth = getTwitchAuth();
+      if (!text || !auth || !state.isWatchingLive || !state.activeLiveChannel) return;
+      if (!liveChatWs || liveChatWs.readyState !== WebSocket.OPEN) return;
+      try {
+        liveChatWs.send(`PRIVMSG #${state.activeLiveChannel} :${text}`);
+        appendLiveChatLine(auth.login, '#a970ff', renderTextWithThirdPartyEmotes(text));
+        chatSendInput.value = '';
+      } catch (_) {}
+    });
+  }
+
+  const delCancelBtn = document.getElementById('delete-vod-cancel-btn');
+  const delConfirmBtn = document.getElementById('delete-vod-confirm-btn');
+  const delModalBackdrop = document.getElementById('delete-vod-modal');
+  if (delCancelBtn) delCancelBtn.addEventListener('click', closeDeleteVodModal);
+  if (delConfirmBtn) delConfirmBtn.addEventListener('click', executeDeleteVod);
+  if (delModalBackdrop) {
+    delModalBackdrop.addEventListener('click', (e) => {
+      if (e.target === delModalBackdrop) closeDeleteVodModal();
+    });
+  }
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && delModalBackdrop && !delModalBackdrop.hidden) {
+      closeDeleteVodModal();
+    }
+  });
+
+  updateHeaderAuthUi();
+  bindEvents();
+  loadThirdPartyEmotes();
+  pollPipelineProgress();
+  setInterval(pollPipelineProgress, 3000);
+  (async () => {
+    const route = parseInitialRoute();
+    if (!route.vodId) {
+      await pollTwitchLive();
+    } else {
+      pollTwitchLive();
+    }
+    await loadCatalog();
+    setInterval(pollTwitchLive, 60000);
+  })();
+})();
