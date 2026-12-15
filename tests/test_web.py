@@ -420,17 +420,18 @@ def test_legal_pages_render(tmp_path):
     assert b"Terms of Service" in r_tos.data
     assert b"tenzinvods.com" in r_tos.data
 
+    import html
+
     r_faq = client.get("/faq")
     assert r_faq.status_code == 200
-    assert b"How long is each VOD stored for?" in r_faq.data
-    assert b"foreseeable future" in r_faq.data
-    assert (
-        b"Why are YouTube uploads muted or missing parts of the stream?" in r_faq.data
-    )
-    assert b"Why can't I see any videos on the YouTube channel?" in r_faq.data
-    assert b"Can I download part or the entire unmuted VOD?" in r_faq.data
-    assert b"https://github.com/yt-dlp/yt-dlp" in r_faq.data
-    assert b"tenzinvods.com" in r_faq.data
+    faq_text = html.unescape(r_faq.get_data(as_text=True))
+    assert "How long is each VOD stored for?" in faq_text
+    assert "foreseeable future" in faq_text
+    assert "Why are YouTube uploads muted or missing parts of the stream?" in faq_text
+    assert "Why can't I see any videos on the YouTube channel?" in faq_text
+    assert "Can I download part or the entire unmuted VOD?" in faq_text
+    assert "https://github.com/yt-dlp/yt-dlp" in faq_text
+    assert "tenzinvods.com" in faq_text
 
     # Home page footer links to the FAQ page
     assert b'href="/faq"' in client.get("/").data
