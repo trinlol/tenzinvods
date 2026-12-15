@@ -633,6 +633,13 @@
       );
     }
     el.deckLinks.innerHTML = linksHtml.join('');
+    el.deckLinks.querySelectorAll('.js-open-vod-dl').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        openVodDownloadModal(vod);
+      });
+    });
     el.deckLinks.querySelectorAll('.js-delete-vod-btn').forEach((btn) => {
       btn.addEventListener('click', () => openDeleteVodModal(vod));
     });
@@ -2174,6 +2181,14 @@
       card.querySelectorAll('.vod-card-link, .vod-yt-menu-item').forEach((link) => {
         link.addEventListener('click', (e) => e.stopPropagation());
       });
+      const dlCardBtn = card.querySelector('.js-open-vod-dl');
+      if (dlCardBtn) {
+        dlCardBtn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          openVodDownloadModal(vod);
+        });
+      }
       const delBtn = card.querySelector('.js-card-delete-btn');
       if (delBtn) {
         delBtn.addEventListener('click', (e) => {
@@ -4452,16 +4467,6 @@
       if (vodDlCancelBtn) vodDlCancelBtn.hidden = true;
     }
   }
-
-  document.addEventListener('click', (ev) => {
-    const dlBtn = ev.target && ev.target.closest ? ev.target.closest('.js-open-vod-dl') : null;
-    if (!dlBtn) return;
-    ev.preventDefault();
-    ev.stopPropagation();
-    const vid = dlBtn.getAttribute('data-vod-id') || '';
-    const vod = (state.vods || []).find((v) => String(v.vod_id) === String(vid));
-    if (vod) openVodDownloadModal(vod);
-  });
 
   if (vodDlCloseBtn) vodDlCloseBtn.addEventListener('click', closeVodDownloadModal);
   if (vodDlCancelBtn) {

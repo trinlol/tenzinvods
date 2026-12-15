@@ -2056,6 +2056,8 @@ body.is-holiday-halloween .legal-card::before {
   background: rgba(255, 255, 255, 0.03);
   color: var(--text-secondary);
   font-family: inherit;
+  cursor: pointer;
+  font-family: inherit;
   font-size: 0.74rem;
   font-weight: 500;
   line-height: 1;
