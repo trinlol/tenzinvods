@@ -3387,6 +3387,7 @@
   const logsTabBtn = document.getElementById('streamer-logs-tab');
   const logsDrawer = document.getElementById('streamer-logs-drawer');
   const logsCloseBtn = document.getElementById('streamer-logs-close');
+  const logsCopyAllBtn = document.getElementById('streamer-logs-copy-all');
   const logsRefreshBtn = document.getElementById('streamer-logs-refresh');
   const logsFilterSel = document.getElementById('streamer-logs-channel-filter');
   const logsListEl = document.getElementById('streamer-logs-list');
@@ -3395,6 +3396,43 @@
 
   let streamerLogsData = null;
   let streamerLogsLoading = false;
+  let pendingLogHighlightId = '';
+  let pendingLogChannel = '';
+
+  function buildStreamerLogShareUrl(channel, msgId) {
+    const u = new URL(window.location.href);
+    u.hash = '';
+    u.searchParams.set('logs', channel ? String(channel).toLowerCase() : '1');
+    if (msgId) {
+      u.searchParams.set('log', String(msgId));
+    } else {
+      u.searchParams.delete('log');
+    }
+    return u.toString();
+  }
+
+  async function copyTextToClipboard(text) {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch (_) {}
+    }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return Boolean(ok);
+    } catch (_) {
+      return false;
+    }
+  }
 
   function formatRelativeTime(isoStr) {
     const ms = Date.parse(isoStr || '');
@@ -3478,28 +3516,47 @@
       return;
     }
 
+    const linkIconSvg =
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7a5 5 0 0 0 0 10h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4a5 5 0 0 0 0-10z"/></svg>';
+
     logsListEl.innerHTML = msgs
       .map((m) => {
         const ch = String(m.channel || '').toLowerCase();
+        const mid = String(m.id || '');
         const rel = formatRelativeTime(m.timestamp);
         const exact = m.timestamp ? new Date(m.timestamp).toLocaleString() : '';
         const bodyHtml = renderLogTextWithEmotesAndLinks(m.text, m.emotes);
+        const isHi = pendingLogHighlightId && mid === pendingLogHighlightId;
         return `
-          <div class="streamer-log-row">
+          <div class="streamer-log-row${isHi ? ' is-highlighted' : ''}" data-log-id="${escapeHtml(mid)}" data-log-channel="${escapeHtml(ch)}">
             <div class="streamer-log-meta">
               <a class="streamer-log-chan" href="https://www.twitch.tv/${encodeURIComponent(ch)}" target="_blank" rel="noopener noreferrer">#${escapeHtml(ch)}</a>
-              <span class="streamer-log-time" title="${escapeHtml(exact)}">${escapeHtml(rel)}</span>
+              <div class="streamer-log-meta-right">
+                <span class="streamer-log-time" title="${escapeHtml(exact)}">${escapeHtml(rel)}</span>
+                <button type="button" class="streamer-log-copy-btn" data-copy-log-id="${escapeHtml(mid)}" data-copy-log-channel="${escapeHtml(ch)}" title="Copy link to this message" aria-label="Copy link to this message">${linkIconSvg}</button>
+              </div>
             </div>
             <div class="streamer-log-text">${bodyHtml}</div>
           </div>
         `;
       })
       .join('');
+
+    if (pendingLogHighlightId) {
+      const targetRow = Array.from(logsListEl.querySelectorAll('.streamer-log-row')).find(
+        (row) => row.getAttribute('data-log-id') === pendingLogHighlightId
+      );
+      if (targetRow) {
+        requestAnimationFrame(() => {
+          targetRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        });
+      }
+    }
   }
 
   function populateLogsChannelFilter() {
     if (!logsFilterSel || !streamerLogsData) return;
-    const prev = logsFilterSel.value;
+    const prev = pendingLogChannel || logsFilterSel.value;
     const chans = Array.isArray(streamerLogsData.channels) ? streamerLogsData.channels : [];
     const total = Array.isArray(streamerLogsData.messages) ? streamerLogsData.messages.length : 0;
     logsFilterSel.innerHTML =
@@ -3510,6 +3567,7 @@
     if (prev && chans.some((c) => c.channel === prev)) {
       logsFilterSel.value = prev;
     }
+    pendingLogChannel = '';
     if (logsSubtitleEl) {
       logsSubtitleEl.textContent = `${total} messages across ${chans.length} channels`;
     }
@@ -3570,17 +3628,71 @@
     if (logsCloseBtn) {
       logsCloseBtn.addEventListener('click', () => setLogsDrawerOpen(false));
     }
+    if (logsCopyAllBtn) {
+      logsCopyAllBtn.addEventListener('click', async () => {
+        const ch = logsFilterSel ? String(logsFilterSel.value || '').trim().toLowerCase() : '';
+        const shareUrl = buildStreamerLogShareUrl(ch, '');
+        const ok = await copyTextToClipboard(shareUrl);
+        if (ok) {
+          logsCopyAllBtn.classList.add('is-copied');
+          const origTitle = logsCopyAllBtn.title;
+          logsCopyAllBtn.title = 'Link copied!';
+          setTimeout(() => {
+            logsCopyAllBtn.classList.remove('is-copied');
+            logsCopyAllBtn.title = origTitle;
+          }, 1500);
+        }
+      });
+    }
+    if (logsListEl) {
+      logsListEl.addEventListener('click', async (ev) => {
+        const btn = ev.target && ev.target.closest ? ev.target.closest('.streamer-log-copy-btn') : null;
+        if (!btn) return;
+        const mid = btn.getAttribute('data-copy-log-id') || '';
+        const ch = btn.getAttribute('data-copy-log-channel') || '';
+        const shareUrl = buildStreamerLogShareUrl(ch, mid);
+        const ok = await copyTextToClipboard(shareUrl);
+        if (ok) {
+          const origHtml = btn.innerHTML;
+          btn.classList.add('is-copied');
+          btn.textContent = 'Copied';
+          setTimeout(() => {
+            btn.classList.remove('is-copied');
+            btn.innerHTML = origHtml;
+          }, 1400);
+        }
+      });
+    }
     if (logsRefreshBtn) {
       logsRefreshBtn.addEventListener('click', () => loadStreamerLogs(true));
     }
     if (logsFilterSel) {
-      logsFilterSel.addEventListener('change', () => renderStreamerLogs());
+      logsFilterSel.addEventListener('change', () => {
+        pendingLogHighlightId = '';
+        renderStreamerLogs();
+      });
     }
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && logsDrawer.classList.contains('is-open')) {
         setLogsDrawerOpen(false);
       }
     });
+
+    // Auto-open & highlight if visited via a shared chat log link (?logs=...&log=...)
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      const logsParam = (sp.get('logs') || '').trim().toLowerCase();
+      const logIdParam = (sp.get('log') || '').trim();
+      if (logsParam || logIdParam) {
+        if (logsParam && logsParam !== '1' && logsParam !== 'true') {
+          pendingLogChannel = logsParam;
+        }
+        if (logIdParam) {
+          pendingLogHighlightId = logIdParam;
+        }
+        setLogsDrawerOpen(true);
+      }
+    } catch (_) {}
   }
 
   updateHeaderAuthUi();
