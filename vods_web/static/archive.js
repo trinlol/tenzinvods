@@ -2012,22 +2012,7 @@
         topBadge = `<span class="vod-badge">${parts.length} parts</span>`;
       }
 
-      const estCount = parts.length > 0
-        ? parts.length
-        : Math.max(1, Math.ceil((Number(vod.duration_sec) || 1) / 10800));
-      const partsSubHtml = estCount > 1
-        ? `<div class="vod-parts-sub" role="group" aria-label="Stream parts">${Array.from({ length: estCount }, (_, pIdx) => {
-            const pObj = parts[pIdx] || null;
-            const isPartActive = isSelected && state.activePartIndex === pIdx;
-            const isPartReady = Boolean(pObj && pObj.state === 'ready' && pObj.youtube_id);
-            const cls = [
-              'vod-part-chip',
-              isPartActive ? 'is-active' : '',
-              !isPartReady && !isPartActive ? 'is-pending' : '',
-            ].filter(Boolean).join(' ');
-            return `<button type="button" class="${cls}" data-part-idx="${pIdx}">Part ${pIdx + 1}</button>`;
-          }).join('')}</div>`
-        : '';
+
 
       const activeReadyPart =
         (isSelected && parts[state.activePartIndex] && parts[state.activePartIndex].state === 'ready' && parts[state.activePartIndex].youtube_id
@@ -2107,7 +2092,6 @@
         <div class="vod-body">
           <h3 class="vod-title">${escapeHtml(vod.title || `Stream ${vod.vod_id}`)}</h3>
           <p class="vod-date-sub">Streamed ${escapeHtml(formatDateShort(vod.uploaded_at))}</p>
-          ${partsSubHtml}
           <div class="vod-meta">
             ${(() => {
               const chs = getVodSiteChapters(vod);
