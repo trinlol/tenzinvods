@@ -812,6 +812,56 @@ def fetch_twitch_clips(
     return collected
 
 
+def _parse_hls_segments(
+    hls_url: str,
+    start_sec: float | None = None,
+    end_sec: float | None = None,
+) -> list[str]:
+    """Fetch an HLS VOD playlist and return segment URLs overlapping [start_sec, end_sec]."""
+    from urllib.parse import urljoin
+
+    req = urllib.request.Request(
+        hls_url, headers={"User-Agent": "Mozilla/5.0 tenzinvods/1.0"}
+    )
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        text = resp.read().decode("utf-8", errors="replace")
+
+    segments: list[tuple[float, float, str]] = []
+    cur_t = 0.0
+    pending_dur = 0.0
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.startswith("#EXTINF:"):
+            try:
+                pending_dur = float(line.split(":", 1)[1].split(",", 1)[0].strip())
+            except ValueError:
+                pending_dur = 0.0
+            continue
+        if line.startswith("#"):
+            continue
+        seg_url = urljoin(hls_url, line)
+        seg_end = cur_t + max(0.0, pending_dur)
+        segments.append((cur_t, seg_end, seg_url))
+        cur_t = seg_end
+        pending_dur = 0.0
+
+    if start_sec is None and end_sec is None:
+        return [u for _, _, u in segments]
+
+    lo = max(0.0, float(start_sec)) if start_sec is not None else 0.0
+    hi = float(end_sec) if end_sec is not None else float("inf")
+    return [u for s_t, e_t, u in segments if e_t > lo and s_t < hi]
+
+
+def _format_hms_filename(sec: float) -> str:
+    total = max(0, int(round(sec)))
+    h, rem = divmod(total, 3600)
+    m, s = divmod(rem, 60)
+    return f"{h:02d}-{m:02d}-{s:02d}"
+
+
 def _dir_size_bytes(path: Path) -> int:
     total = 0
     try:
@@ -1703,7 +1753,41 @@ def create_app(
             ).strip()[:70]
             or f"vod_{vod_id}"
         )
-        filename = f"{safe_title}.mp4"
+
+        start_sec: float | None = None
+        end_sec: float | None = None
+        raw_start = (request.args.get("start") or "").strip()
+        raw_end = (request.args.get("end") or "").strip()
+        try:
+            if raw_start:
+                start_sec = max(0.0, float(raw_start))
+            if raw_end:
+                end_sec = max(0.0, float(raw_end))
+        except ValueError:
+            _download_sem.release()
+            return jsonify({"ok": False, "error": "invalid_range"}), 400
+
+        if start_sec is not None and end_sec is not None and end_sec <= start_sec:
+            _download_sem.release()
+            return jsonify({"ok": False, "error": "invalid_range"}), 400
+
+        try:
+            seg_urls = _parse_hls_segments(hls_url, start_sec=start_sec, end_sec=end_sec)
+        except Exception:
+            _download_sem.release()
+            return jsonify({"ok": False, "error": "playlist_fetch_failed"}), 502
+
+        if not seg_urls:
+            _download_sem.release()
+            return jsonify({"ok": False, "error": "empty_range"}), 404
+
+        if start_sec is not None or end_sec is not None:
+            s_lbl = _format_hms_filename(start_sec or 0.0)
+            e_lbl = _format_hms_filename(end_sec) if end_sec is not None else "end"
+            filename = f"{safe_title}_{s_lbl}_to_{e_lbl}.mp4"
+        else:
+            filename = f"{safe_title}.mp4"
+
         ffmpeg_exe = shutil.which(cfg.ffmpeg_bin) or cfg.ffmpeg_bin
 
         cmd = [
@@ -1711,8 +1795,10 @@ def create_app(
             "-hide_banner",
             "-loglevel",
             "error",
+            "-f",
+            "mpegts",
             "-i",
-            hls_url,
+            "pipe:0",
             "-c",
             "copy",
             "-bsf:a",
@@ -1724,22 +1810,79 @@ def create_app(
             "pipe:1",
         ]
 
+        def _fetch_seg(url: str) -> bytes:
+            req = urllib.request.Request(
+                url, headers={"User-Agent": "Mozilla/5.0 tenzinvods/1.0"}
+            )
+            with urllib.request.urlopen(req, timeout=20) as r:
+                return r.read()
+
         def _generate():
             proc = None
+            stop_ev = threading.Event()
+            feeder_thread = None
             try:
                 proc = subprocess.Popen(
                     cmd,
+                    stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL,
                     bufsize=256 * 1024,
                 )
+                assert proc.stdin is not None
                 assert proc.stdout is not None
+
+                def _feed_segments() -> None:
+                    from collections import deque
+
+                    max_workers = 8
+                    window_size = 16
+                    try:
+                        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                            pending: deque[Any] = deque()
+                            it = iter(seg_urls)
+                            for _ in range(window_size):
+                                try:
+                                    u = next(it)
+                                except StopIteration:
+                                    break
+                                pending.append(pool.submit(_fetch_seg, u))
+
+                            while pending and not stop_ev.is_set():
+                                fut = pending.popleft()
+                                try:
+                                    nxt = next(it)
+                                    pending.append(pool.submit(_fetch_seg, nxt))
+                                except StopIteration:
+                                    pass
+                                try:
+                                    data = fut.result()
+                                except Exception:
+                                    break
+                                if stop_ev.is_set():
+                                    break
+                                try:
+                                    proc.stdin.write(data)
+                                except (BrokenPipeError, OSError):
+                                    break
+                    finally:
+                        try:
+                            proc.stdin.close()
+                        except Exception:
+                            pass
+
+                feeder_thread = threading.Thread(
+                    target=_feed_segments, name="hls-dl-feed", daemon=True
+                )
+                feeder_thread.start()
+
                 while True:
                     chunk = proc.stdout.read(256 * 1024)
                     if not chunk:
                         break
                     yield chunk
             finally:
+                stop_ev.set()
                 if proc is not None:
                     try:
                         if proc.poll() is None:
@@ -1750,6 +1893,8 @@ def create_app(
                             proc.kill()
                         except Exception:
                             pass
+                if feeder_thread is not None:
+                    feeder_thread.join(timeout=2)
                 _download_sem.release()
 
         resp = Response(stream_with_context(_generate()), mimetype="video/mp4")

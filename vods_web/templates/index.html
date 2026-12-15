@@ -211,6 +211,60 @@
     </section>
   </main>
 
+  <div id="vod-download-modal" class="admin-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="vod-download-modal-title" hidden>
+    <div class="admin-modal dl-modal">
+      <div class="dl-modal-head">
+        <div>
+          <h3 id="vod-download-modal-title" class="admin-modal-title">Download VOD</h3>
+          <p id="vod-download-modal-sub" class="dl-modal-sub"></p>
+        </div>
+        <button type="button" id="vod-dl-close-btn" class="streamer-logs-icon-btn" title="Close" aria-label="Close">&times;</button>
+      </div>
+
+      <div class="dl-mode-tabs" role="tablist">
+        <button type="button" id="vod-dl-mode-full" class="dl-mode-tab is-active" role="tab" aria-selected="true">Full VOD</button>
+        <button type="button" id="vod-dl-mode-range" class="dl-mode-tab" role="tab" aria-selected="false">Custom Time Range</button>
+      </div>
+
+      <div id="vod-dl-range-box" class="dl-range-box" hidden>
+        <div class="dl-range-inputs">
+          <label class="dl-field">
+            <span>Start (HH:MM:SS)</span>
+            <input type="text" id="vod-dl-start" class="dl-input" value="00:00:00" placeholder="00:00:00" autocomplete="off">
+          </label>
+          <label class="dl-field">
+            <span>End (HH:MM:SS)</span>
+            <input type="text" id="vod-dl-end" class="dl-input" value="00:05:00" placeholder="00:05:00" autocomplete="off">
+          </label>
+        </div>
+        <div id="vod-dl-quick-row" class="dl-quick-row"></div>
+      </div>
+
+      <div id="vod-dl-est" class="dl-est-bar"></div>
+
+      <div id="vod-dl-progress-wrap" class="dl-progress-wrap" hidden>
+        <div class="dl-progress-track">
+          <div id="vod-dl-progress-fill" class="dl-progress-fill" style="width:0%"></div>
+        </div>
+        <div class="dl-progress-meta">
+          <span id="vod-dl-progress-text">Starting...</span>
+          <span id="vod-dl-progress-speed" class="mono-num"></span>
+        </div>
+      </div>
+
+      <p id="vod-dl-error" class="admin-modal-error" hidden></p>
+
+      <div class="dl-modal-actions">
+        <button type="button" id="vod-dl-cdn-btn" class="dl-primary-btn">Fast CDN Download (.ts)</button>
+        <a id="vod-dl-mp4-btn" class="btn-subtle dl-mp4-link" href="#" download>Server MP4 (.mp4)</a>
+        <button type="button" id="vod-dl-cancel-btn" class="btn-subtle" hidden>Cancel</button>
+      </div>
+      <p id="vod-dl-hint" class="dl-modal-hint">
+        Fast CDN Download streams directly from Cloudflare CDN in parallel (bypassing the Pi 5). Plays in VLC, MPV, Premiere, DaVinci Resolve, and Windows Media Player.
+      </p>
+    </div>
+  </div>
+
   <div id="delete-vod-modal" class="admin-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="delete-vod-modal-title" hidden>
     <div class="admin-modal">
       <h3 id="delete-vod-modal-title" class="admin-modal-title">Delete stream?</h3>

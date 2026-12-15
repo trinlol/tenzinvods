@@ -623,9 +623,8 @@
       );
     }
     if (vod.hls_url) {
-      const dlUrl = `/api/vods/${encodeURIComponent(vod.vod_id)}/download`;
       linksHtml.push(
-        `<a class="btn-subtle" href="${dlUrl}" download>Download MP4</a>`
+        `<button type="button" class="btn-subtle js-open-vod-dl" data-vod-id="${escapeHtml(vod.vod_id)}">Download</button>`
       );
     }
     if (state.isAdmin) {
@@ -2086,9 +2085,8 @@
         );
       }
       if (vod.hls_url) {
-        const dlUrl = `/api/vods/${encodeURIComponent(vod.vod_id)}/download`;
         linkBtns.push(
-          `<a class="vod-card-link vod-card-link--dl" href="${dlUrl}" download><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 16l-5-5h3V4h4v7h3l-5 5zm-7 2h14v2H5v-2z"/></svg>Download</a>`
+          `<button type="button" class="vod-card-link vod-card-link--dl js-open-vod-dl" data-vod-id="${escapeHtml(vod.vod_id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 16l-5-5h3V4h4v7h3l-5 5zm-7 2h14v2H5v-2z"/></svg>Download</button>`
         );
       }
       if (state.isAdmin) {
@@ -4105,6 +4103,410 @@
       }
     } catch (_) {}
   }
+
+  /* ------------------------------------------------------------------------
+     Fast Browser Parallel CDN Downloader & Time-Range Modal
+     ------------------------------------------------------------------------ */
+  const vodDlModal = document.getElementById('vod-download-modal');
+  const vodDlTitle = document.getElementById('vod-download-modal-title');
+  const vodDlSub = document.getElementById('vod-download-modal-sub');
+  const vodDlCloseBtn = document.getElementById('vod-dl-close-btn');
+  const vodDlModeFull = document.getElementById('vod-dl-mode-full');
+  const vodDlModeRange = document.getElementById('vod-dl-mode-range');
+  const vodDlRangeBox = document.getElementById('vod-dl-range-box');
+  const vodDlStartInput = document.getElementById('vod-dl-start');
+  const vodDlEndInput = document.getElementById('vod-dl-end');
+  const vodDlQuickRow = document.getElementById('vod-dl-quick-row');
+  const vodDlEstEl = document.getElementById('vod-dl-est');
+  const vodDlProgWrap = document.getElementById('vod-dl-progress-wrap');
+  const vodDlProgFill = document.getElementById('vod-dl-progress-fill');
+  const vodDlProgText = document.getElementById('vod-dl-progress-text');
+  const vodDlProgSpeed = document.getElementById('vod-dl-progress-speed');
+  const vodDlErr = document.getElementById('vod-dl-error');
+  const vodDlCdnBtn = document.getElementById('vod-dl-cdn-btn');
+  const vodDlMp4Btn = document.getElementById('vod-dl-mp4-btn');
+  const vodDlCancelBtn = document.getElementById('vod-dl-cancel-btn');
+
+  let activeDlVod = null;
+  let activeDlMode = 'full';
+  let activeDlAbort = null;
+
+  function parseHmsToSec(raw) {
+    const clean = String(raw || '').trim();
+    if (!clean) return NaN;
+    if (/^\d+(\.\d+)?$/.test(clean)) return Number(clean);
+    const parts = clean.split(':').map((p) => Number(p));
+    if (parts.some((n) => !Number.isFinite(n) || n < 0)) return NaN;
+    if (parts.length === 2) return parts[0] * 60 + parts[1];
+    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    return NaN;
+  }
+
+  function formatSecHms(sec) {
+    const total = Math.max(0, Math.floor(Number(sec) || 0));
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${pad(h)}:${pad(m)}:${pad(s)}`;
+  }
+
+  function formatBytesHuman(bytes) {
+    const b = Number(bytes) || 0;
+    if (b >= 1024 ** 3) return `${(b / 1024 ** 3).toFixed(2)} GB`;
+    if (b >= 1024 ** 2) return `${(b / 1024 ** 2).toFixed(1)} MB`;
+    if (b >= 1024) return `${(b / 1024).toFixed(0)} KB`;
+    return `${b} B`;
+  }
+
+  function getSelectedDlRange() {
+    if (!activeDlVod) return { start: null, end: null, valid: false };
+    const dur = Math.max(1, Number(activeDlVod.duration_sec) || 0);
+    if (activeDlMode === 'full') {
+      return { start: null, end: null, duration: dur, valid: true };
+    }
+    const s = parseHmsToSec(vodDlStartInput ? vodDlStartInput.value : '0');
+    const e = parseHmsToSec(vodDlEndInput ? vodDlEndInput.value : '0');
+    if (!Number.isFinite(s) || !Number.isFinite(e) || s < 0 || e <= s) {
+      return { start: s, end: e, duration: 0, valid: false };
+    }
+    return { start: s, end: Math.min(dur || e, e), duration: Math.max(1, Math.min(dur || e, e) - s), valid: true };
+  }
+
+  function updateDlModalEstimate() {
+    if (!activeDlVod) return;
+    const rng = getSelectedDlRange();
+    const totalDur = Math.max(1, Number(activeDlVod.duration_sec) || 1);
+    const totalBytes = Number(activeDlVod.file_size_bytes) || Math.round(totalDur * 780000);
+    const estBytes = rng.valid
+      ? Math.round(totalBytes * Math.min(1, rng.duration / totalDur))
+      : 0;
+
+    if (vodDlEstEl) {
+      if (!rng.valid) {
+        vodDlEstEl.innerHTML = '<span>Enter a valid start &amp; end time (End must be after Start).</span>';
+      } else {
+        vodDlEstEl.innerHTML =
+          `<span>Length: <strong>${escapeHtml(formatSecHms(rng.duration))}</strong></span>` +
+          `<span>Est. size: <strong>~${escapeHtml(formatBytesHuman(estBytes))}</strong></span>`;
+      }
+    }
+
+    if (vodDlMp4Btn) {
+      let mp4Href = `/api/vods/${encodeURIComponent(activeDlVod.vod_id)}/download`;
+      if (activeDlMode === 'range' && rng.valid) {
+        mp4Href += `?start=${Math.floor(rng.start)}&end=${Math.ceil(rng.end)}`;
+      }
+      vodDlMp4Btn.href = mp4Href;
+      vodDlMp4Btn.style.pointerEvents = rng.valid ? '' : 'none';
+      vodDlMp4Btn.style.opacity = rng.valid ? '' : '0.45';
+    }
+    if (vodDlCdnBtn && !activeDlAbort) {
+      vodDlCdnBtn.disabled = !rng.valid;
+    }
+  }
+
+  function setDlModalMode(mode) {
+    activeDlMode = mode === 'range' ? 'range' : 'full';
+    if (vodDlModeFull) {
+      vodDlModeFull.classList.toggle('is-active', activeDlMode === 'full');
+      vodDlModeFull.setAttribute('aria-selected', activeDlMode === 'full' ? 'true' : 'false');
+    }
+    if (vodDlModeRange) {
+      vodDlModeRange.classList.toggle('is-active', activeDlMode === 'range');
+      vodDlModeRange.setAttribute('aria-selected', activeDlMode === 'range' ? 'true' : 'false');
+    }
+    if (vodDlRangeBox) vodDlRangeBox.hidden = activeDlMode !== 'range';
+    updateDlModalEstimate();
+  }
+
+  function closeVodDownloadModal() {
+    if (activeDlAbort) {
+      try { activeDlAbort.abort(); } catch (_) {}
+      activeDlAbort = null;
+    }
+    if (vodDlModal) vodDlModal.hidden = true;
+    activeDlVod = null;
+  }
+
+  function openVodDownloadModal(vod) {
+    if (!vod || !vod.hls_url || !vodDlModal) return;
+    activeDlVod = vod;
+    if (vodDlTitle) vodDlTitle.textContent = 'Download VOD';
+    if (vodDlSub) vodDlSub.textContent = vod.title || `VOD ${vod.vod_id}`;
+    if (vodDlErr) { vodDlErr.hidden = true; vodDlErr.textContent = ''; }
+    if (vodDlProgWrap) vodDlProgWrap.hidden = true;
+    if (vodDlCancelBtn) vodDlCancelBtn.hidden = true;
+    if (vodDlCdnBtn) { vodDlCdnBtn.disabled = false; vodDlCdnBtn.textContent = 'Fast CDN Download (.ts)'; }
+
+    const dur = Math.max(60, Number(vod.duration_sec) || 3600);
+    const curPos = (!state.isWatchingLive && String(state.activeVodId) === String(vod.vod_id) && activeVideoEl)
+      ? Math.max(0, Math.floor(Number(activeVideoEl.currentTime) || 0))
+      : 0;
+    if (vodDlStartInput) vodDlStartInput.value = formatSecHms(curPos);
+    if (vodDlEndInput) vodDlEndInput.value = formatSecHms(Math.min(dur, curPos + 300));
+
+    if (vodDlQuickRow) {
+      const chips = [];
+      if (!state.isWatchingLive && String(state.activeVodId) === String(vod.vod_id) && activeVideoEl) {
+        chips.push('<button type="button" class="dl-quick-chip" data-dl-quick="cur5">5 min from current time</button>');
+      }
+      const chaps = Array.isArray(vod.chapters) ? vod.chapters : [];
+      chaps.slice(0, 5).forEach((ch, idx) => {
+        const s = Math.max(0, Number(ch.start_sec) || 0);
+        const nxt = chaps[idx + 1] ? Math.max(s + 60, Number(chaps[idx + 1].start_sec) || dur) : dur;
+        const name = String(ch.game || ch.title || `Chapter ${idx + 1}`).slice(0, 26);
+        chips.push(
+          `<button type="button" class="dl-quick-chip" data-dl-start="${Math.floor(s)}" data-dl-end="${Math.ceil(nxt)}">${escapeHtml(name)}</button>`
+        );
+      });
+      vodDlQuickRow.innerHTML = chips.join('');
+    }
+
+    setDlModalMode('full');
+    vodDlModal.hidden = false;
+  }
+
+  async function startFastCdnDownload() {
+    if (!activeDlVod || !activeDlVod.hls_url || activeDlAbort) return;
+    const rng = getSelectedDlRange();
+    if (!rng.valid) return;
+
+    if (vodDlErr) { vodDlErr.hidden = true; vodDlErr.textContent = ''; }
+    const safeBase = String(activeDlVod.title || `vod_${activeDlVod.vod_id}`)
+      .replace(/[^A-Za-z0-9 _.-]+/g, '')
+      .trim()
+      .slice(0, 64) || `vod_${activeDlVod.vod_id}`;
+    const rangeSuffix = activeDlMode === 'range'
+      ? `_${formatSecHms(rng.start).replace(/:/g, '-')}_to_${formatSecHms(rng.end).replace(/:/g, '-')}`
+      : '';
+    const filename = `${safeBase}${rangeSuffix}.ts`;
+
+    // Check File System Access API support for streaming large VODs directly to disk
+    const hasPicker = typeof window.showSaveFilePicker === 'function';
+    const totalDur = Math.max(1, Number(activeDlVod.duration_sec) || 1);
+    const totalBytes = Number(activeDlVod.file_size_bytes) || Math.round(totalDur * 780000);
+    const estBytes = Math.round(totalBytes * Math.min(1, rng.duration / totalDur));
+
+    if (!hasPicker && estBytes > 1.2 * 1024 ** 3) {
+      if (vodDlErr) {
+        vodDlErr.hidden = false;
+        vodDlErr.textContent =
+          'Your browser does not support streaming multi-GB files directly to disk. Use Chrome/Edge for full-VOD Fast CDN Download, pick a shorter Custom Time Range (<25 min), or click "Server MP4 (.mp4)".';
+      }
+      return;
+    }
+
+    let writable = null;
+    if (hasPicker) {
+      try {
+        const handle = await window.showSaveFilePicker({
+          suggestedName: filename,
+          types: [{ description: 'MPEG-TS Video', accept: { 'video/mp2t': ['.ts'] } }],
+        });
+        writable = await handle.createWritable();
+      } catch (err) {
+        if (err && err.name === 'AbortError') return;
+        writable = null;
+      }
+    }
+
+    const controller = new AbortController();
+    activeDlAbort = controller;
+    if (vodDlCdnBtn) { vodDlCdnBtn.disabled = true; vodDlCdnBtn.textContent = 'Downloading...'; }
+    if (vodDlCancelBtn) vodDlCancelBtn.hidden = false;
+    if (vodDlProgWrap) vodDlProgWrap.hidden = false;
+    if (vodDlProgFill) vodDlProgFill.style.width = '0%';
+    if (vodDlProgText) vodDlProgText.textContent = 'Fetching playlist from CDN...';
+    if (vodDlProgSpeed) vodDlProgSpeed.textContent = '';
+
+    try {
+      const m3u8Resp = await fetch(activeDlVod.hls_url, { signal: controller.signal });
+      if (!m3u8Resp.ok) throw new Error(`Playlist HTTP ${m3u8Resp.status}`);
+      const m3u8Text = await m3u8Resp.text();
+
+      const segs = [];
+      let curT = 0;
+      let pendingDur = 0;
+      for (const rawLine of m3u8Text.split(/\r?\n/)) {
+        const line = rawLine.trim();
+        if (!line) continue;
+        if (line.startsWith('#EXTINF:')) {
+          pendingDur = parseFloat(line.slice(8).split(',')[0]) || 0;
+          continue;
+        }
+        if (line.startsWith('#')) continue;
+        const absUrl = new URL(line, activeDlVod.hls_url).toString();
+        const segEnd = curT + Math.max(0, pendingDur);
+        if (activeDlMode === 'full' || (segEnd > rng.start && curT < rng.end)) {
+          segs.push(absUrl);
+        }
+        curT = segEnd;
+        pendingDur = 0;
+      }
+      if (!segs.length) throw new Error('No video segments found in selected range.');
+
+      const CONCURRENCY = 6;
+      const results = new Map();
+      const blobChunks = writable ? null : [];
+      let nextFetchIdx = 0;
+      let nextWriteIdx = 0;
+      let downloadedBytes = 0;
+      let completedSegs = 0;
+      const startedMs = performance.now();
+
+      async function fetchWithRetry(url) {
+        let lastErr = null;
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          try {
+            const r = await fetch(url, { signal: controller.signal });
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            return await r.arrayBuffer();
+          } catch (e) {
+            if (controller.signal.aborted) throw e;
+            lastErr = e;
+            await new Promise((res) => setTimeout(res, 350 * (attempt + 1)));
+          }
+        }
+        throw lastErr || new Error('Segment download failed');
+      }
+
+      let flushPromise = Promise.resolve();
+      function scheduleFlush() {
+        flushPromise = flushPromise.then(async () => {
+          while (results.has(nextWriteIdx)) {
+            const buf = results.get(nextWriteIdx);
+            results.delete(nextWriteIdx);
+            nextWriteIdx += 1;
+            if (writable) {
+              await writable.write(buf);
+            } else {
+              blobChunks.push(buf);
+            }
+          }
+        });
+        return flushPromise;
+      }
+
+      async function worker() {
+        while (!controller.signal.aborted) {
+          // Keep memory bounded while disk writer catches up
+          while (results.size >= CONCURRENCY * 2 && !controller.signal.aborted) {
+            await new Promise((res) => setTimeout(res, 25));
+          }
+          const idx = nextFetchIdx;
+          if (idx >= segs.length) return;
+          nextFetchIdx += 1;
+          const buf = await fetchWithRetry(segs[idx]);
+          results.set(idx, buf);
+          downloadedBytes += buf.byteLength;
+          completedSegs += 1;
+
+          const pct = Math.min(100, (completedSegs / segs.length) * 100);
+          const elapsedSec = Math.max(0.25, (performance.now() - startedMs) / 1000);
+          const mbps = downloadedBytes / (1024 * 1024) / elapsedSec;
+          if (vodDlProgFill) vodDlProgFill.style.width = `${pct.toFixed(1)}%`;
+          if (vodDlProgText) {
+            vodDlProgText.textContent = `${pct.toFixed(1)}% (${formatBytesHuman(downloadedBytes)}) · ${completedSegs}/${segs.length} chunks`;
+          }
+          if (vodDlProgSpeed) vodDlProgSpeed.textContent = `${mbps.toFixed(1)} MB/s`;
+
+          await scheduleFlush();
+        }
+      }
+
+      await Promise.all(Array.from({ length: Math.min(CONCURRENCY, segs.length) }, () => worker()));
+      await flushPromise;
+
+      if (writable) {
+        await writable.close();
+        writable = null;
+      } else if (blobChunks) {
+        const blob = new Blob(blobChunks, { type: 'video/mp2t' });
+        const objUrl = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = objUrl;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(objUrl), 60000);
+      }
+
+      if (vodDlProgText) {
+        vodDlProgText.textContent = `Done! Saved ${formatBytesHuman(downloadedBytes)} directly from CDN.`;
+      }
+    } catch (err) {
+      if (writable) {
+        try { await writable.abort(); } catch (_) {}
+      }
+      if (!controller.signal.aborted && vodDlErr) {
+        vodDlErr.hidden = false;
+        vodDlErr.textContent = `Download error: ${(err && err.message) || 'failed'}. You can retry or use Server MP4.`;
+      } else if (vodDlProgText) {
+        vodDlProgText.textContent = 'Download cancelled.';
+      }
+    } finally {
+      activeDlAbort = null;
+      if (vodDlCdnBtn) { vodDlCdnBtn.disabled = false; vodDlCdnBtn.textContent = 'Fast CDN Download (.ts)'; }
+      if (vodDlCancelBtn) vodDlCancelBtn.hidden = true;
+    }
+  }
+
+  document.addEventListener('click', (ev) => {
+    const dlBtn = ev.target && ev.target.closest ? ev.target.closest('.js-open-vod-dl') : null;
+    if (!dlBtn) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const vid = dlBtn.getAttribute('data-vod-id') || '';
+    const vod = (state.vods || []).find((v) => String(v.vod_id) === String(vid));
+    if (vod) openVodDownloadModal(vod);
+  });
+
+  if (vodDlCloseBtn) vodDlCloseBtn.addEventListener('click', closeVodDownloadModal);
+  if (vodDlCancelBtn) {
+    vodDlCancelBtn.addEventListener('click', () => {
+      if (activeDlAbort) {
+        try { activeDlAbort.abort(); } catch (_) {}
+      }
+    });
+  }
+  if (vodDlModal) {
+    vodDlModal.addEventListener('click', (e) => {
+      if (e.target === vodDlModal && !activeDlAbort) closeVodDownloadModal();
+    });
+  }
+  if (vodDlModeFull) vodDlModeFull.addEventListener('click', () => setDlModalMode('full'));
+  if (vodDlModeRange) vodDlModeRange.addEventListener('click', () => setDlModalMode('range'));
+  if (vodDlStartInput) vodDlStartInput.addEventListener('input', updateDlModalEstimate);
+  if (vodDlEndInput) vodDlEndInput.addEventListener('input', updateDlModalEstimate);
+  if (vodDlCdnBtn) vodDlCdnBtn.addEventListener('click', startFastCdnDownload);
+  if (vodDlQuickRow) {
+    vodDlQuickRow.addEventListener('click', (ev) => {
+      const chip = ev.target && ev.target.closest ? ev.target.closest('.dl-quick-chip') : null;
+      if (!chip || !activeDlVod) return;
+      if (chip.getAttribute('data-dl-quick') === 'cur5' && activeVideoEl) {
+        const cur = Math.max(0, Math.floor(Number(activeVideoEl.currentTime) || 0));
+        const dur = Math.max(cur + 60, Number(activeDlVod.duration_sec) || cur + 300);
+        if (vodDlStartInput) vodDlStartInput.value = formatSecHms(cur);
+        if (vodDlEndInput) vodDlEndInput.value = formatSecHms(Math.min(dur, cur + 300));
+        updateDlModalEstimate();
+        return;
+      }
+      const s = Number(chip.getAttribute('data-dl-start'));
+      const e = Number(chip.getAttribute('data-dl-end'));
+      if (Number.isFinite(s) && Number.isFinite(e)) {
+        if (vodDlStartInput) vodDlStartInput.value = formatSecHms(s);
+        if (vodDlEndInput) vodDlEndInput.value = formatSecHms(e);
+        updateDlModalEstimate();
+      }
+    });
+  }
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && vodDlModal && !vodDlModal.hidden && !activeDlAbort) {
+      closeVodDownloadModal();
+    }
+  });
 
   updateHeaderAuthUi();
   bindEvents();

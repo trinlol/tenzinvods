@@ -545,6 +545,41 @@ def test_vod_download_endpoint(web_env):
     # Invalid VOD ID blocked
     assert client.get("/api/vods/not-a-number/download").status_code == 404
 
+    # HLS segment range parsing helper slices accurately
+    import io
+    from vods_web import server as web_server
+
+    playlist = (
+        "#EXTM3U\n"
+        "#EXT-X-VERSION:3\n"
+        "#EXTINF:10.0,\nseg_000.ts\n"
+        "#EXTINF:10.0,\nseg_001.ts\n"
+        "#EXTINF:10.0,\nseg_002.ts\n"
+        "#EXTINF:10.0,\nseg_003.ts\n"
+    ).encode("utf-8")
+
+    class _FakePlResp(io.BytesIO):
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+
+    orig_urlopen = web_server.urllib.request.urlopen
+    try:
+        web_server.urllib.request.urlopen = lambda req, timeout=15: _FakePlResp(playlist)
+        all_segs = web_server._parse_hls_segments("https://cdn.example.com/vods/1/index.m3u8")
+        assert len(all_segs) == 4
+        assert all_segs[0] == "https://cdn.example.com/vods/1/seg_000.ts"
+        sliced = web_server._parse_hls_segments(
+            "https://cdn.example.com/vods/1/index.m3u8", start_sec=12.0, end_sec=25.0
+        )
+        assert sliced == [
+            "https://cdn.example.com/vods/1/seg_001.ts",
+            "https://cdn.example.com/vods/1/seg_002.ts",
+        ]
+    finally:
+        web_server.urllib.request.urlopen = orig_urlopen
+
 
 def test_twitch_admin_delete_permissions(web_env, monkeypatch):
     import vods_web.server as srv
