@@ -3836,6 +3836,275 @@
     } catch (_) {}
   }
 
+  /* ------------------------------------------------------------------------
+     Left-Side Saved Twitch Clips Panel & Inline Clip Player
+     ------------------------------------------------------------------------ */
+  const clipsTabBtn = document.getElementById('clips-tab');
+  const clipsDrawer = document.getElementById('clips-drawer');
+  const clipsCloseBtn = document.getElementById('clips-close');
+  const clipsCopyAllBtn = document.getElementById('clips-copy-all');
+  const clipsRefreshBtn = document.getElementById('clips-refresh');
+  const clipsSearchInput = document.getElementById('clips-search');
+  const clipsSortSel = document.getElementById('clips-sort');
+  const clipsListEl = document.getElementById('clips-list');
+  const clipsSubtitleEl = document.getElementById('clips-subtitle');
+  const clipsPlayerWrap = document.getElementById('clips-player-wrap');
+  const clipsPlayerTitle = document.getElementById('clips-player-title');
+  const clipsPlayerSlot = document.getElementById('clips-player-slot');
+  const clipsPlayerClose = document.getElementById('clips-player-close');
+
+  let clipsData = null;
+  let clipsLoading = false;
+  let clipsSearchTimer = null;
+  let pendingClipSlug = '';
+
+  function buildClipShareUrl(slug) {
+    const u = new URL(window.location.href);
+    u.hash = '';
+    u.searchParams.delete('logs');
+    u.searchParams.delete('log');
+    u.searchParams.set('clips', '1');
+    if (slug) {
+      u.searchParams.set('clip', String(slug));
+    } else {
+      u.searchParams.delete('clip');
+    }
+    return u.toString();
+  }
+
+  function formatClipDuration(sec) {
+    const s = Math.max(0, Math.round(Number(sec) || 0));
+    const m = Math.floor(s / 60);
+    const rem = s % 60;
+    return `${m}:${String(rem).padStart(2, '0')}`;
+  }
+
+  function closeInlineClipPlayer() {
+    if (clipsPlayerSlot) clipsPlayerSlot.innerHTML = '';
+    if (clipsPlayerWrap) clipsPlayerWrap.hidden = true;
+  }
+
+  function openInlineClipPlayer(clip) {
+    if (!clip || !clipsPlayerWrap || !clipsPlayerSlot) return;
+    const parentHost = window.location.hostname || 'tenzinvods.com';
+    const slug = encodeURIComponent(String(clip.slug || ''));
+    const src = `https://clips.twitch.tv/embed?clip=${slug}&parent=${encodeURIComponent(parentHost)}&autoplay=true`;
+    if (clipsPlayerTitle) clipsPlayerTitle.textContent = clip.title || clip.slug;
+    clipsPlayerWrap.hidden = false;
+    clipsPlayerSlot.innerHTML = `<iframe src="${src}" allowfullscreen title="${escapeHtml(clip.title || 'Twitch Clip')}"></iframe>`;
+  }
+
+  function renderClipsList() {
+    if (!clipsListEl) return;
+    const list = clipsData && Array.isArray(clipsData.clips) ? clipsData.clips : [];
+    const total = clipsData ? Number(clipsData.total_count) || list.length : 0;
+    if (clipsSubtitleEl) {
+      clipsSubtitleEl.textContent = `${total.toLocaleString()} saved clip${total === 1 ? '' : 's'}`;
+    }
+    if (!list.length) {
+      clipsListEl.innerHTML = '<div class="streamer-logs-empty">No clips found yet.</div>';
+      return;
+    }
+
+    const archivedVodIds = new Set(
+      (Array.isArray(state.vods) ? state.vods : []).map((v) => String(v.vod_id || ''))
+    );
+
+    const playSvg =
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>';
+
+    clipsListEl.innerHTML = list
+      .map((c) => {
+        const slug = String(c.slug || '');
+        const rel = formatRelativeTime(c.created_at);
+        const exact = c.created_at ? new Date(c.created_at).toLocaleString() : '';
+        const curator = c.curator_name || c.curator_login || 'viewer';
+        const views = Number(c.view_count) || 0;
+        const dur = formatClipDuration(c.duration_sec);
+        const isHi = pendingClipSlug && slug === pendingClipSlug;
+        const hasVod = c.vod_id && archivedVodIds.has(String(c.vod_id));
+        const vodHref = hasVod
+          ? `/vod/${encodeURIComponent(c.vod_id)}${c.vod_offset_sec != null ? `?t=${Math.max(0, Number(c.vod_offset_sec) || 0)}` : ''}`
+          : '';
+        return `
+          <article class="clip-log-card${isHi ? ' is-highlighted' : ''}" data-clip-slug="${escapeHtml(slug)}">
+            <div class="clip-card-top">
+              <button type="button" class="clip-thumb-btn" data-play-clip="${escapeHtml(slug)}" title="Play clip">
+                ${c.thumbnail_url ? `<img class="clip-thumb-img" src="${escapeHtml(c.thumbnail_url)}" alt="" loading="lazy">` : ''}
+                <span class="clip-thumb-play">${playSvg}</span>
+                ${c.duration_sec > 0 ? `<span class="clip-thumb-dur">${escapeHtml(dur)}</span>` : ''}
+              </button>
+              <div class="clip-card-info">
+                <h3 class="clip-card-title" title="${escapeHtml(c.title)}">${escapeHtml(c.title)}</h3>
+                <div class="clip-card-meta">
+                  <span>by <span class="clip-card-curator">${escapeHtml(curator)}</span></span>
+                  <span>${escapeHtml(views.toLocaleString())} views</span>
+                  <span title="${escapeHtml(exact)}">${escapeHtml(rel)}</span>
+                </div>
+                ${c.game ? `<div class="clip-card-meta"><span>${escapeHtml(c.game)}</span></div>` : ''}
+              </div>
+            </div>
+            <div class="clip-card-actions">
+              <button type="button" class="clip-action-pill" data-play-clip="${escapeHtml(slug)}">Play</button>
+              <button type="button" class="clip-action-pill" data-copy-clip="${escapeHtml(slug)}">Copy Link</button>
+              <a class="clip-action-pill" href="${escapeHtml(c.url)}" target="_blank" rel="noopener noreferrer">Twitch &nearr;</a>
+              ${hasVod ? `<a class="clip-action-pill clip-action-pill--vod" href="${escapeHtml(vodHref)}">Jump to VOD</a>` : ''}
+            </div>
+          </article>
+        `;
+      })
+      .join('');
+
+    if (pendingClipSlug) {
+      const target = Array.from(clipsListEl.querySelectorAll('.clip-log-card')).find(
+        (elCard) => elCard.getAttribute('data-clip-slug') === pendingClipSlug
+      );
+      const matchObj = list.find((c) => String(c.slug) === pendingClipSlug);
+      if (target) {
+        requestAnimationFrame(() => {
+          target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        });
+      }
+      if (matchObj && clipsPlayerWrap && clipsPlayerWrap.hidden) {
+        openInlineClipPlayer(matchObj);
+      }
+    }
+  }
+
+  async function loadChannelClips(forceRefresh) {
+    if (clipsLoading || !clipsListEl) return;
+    clipsLoading = true;
+    if (clipsRefreshBtn) clipsRefreshBtn.classList.add('is-spinning');
+    if (!clipsData) {
+      clipsListEl.innerHTML = '<div class="streamer-logs-empty">Loading saved clips...</div>';
+    }
+    try {
+      const sort = clipsSortSel ? clipsSortSel.value : 'newest';
+      const q = clipsSearchInput ? clipsSearchInput.value.trim() : '';
+      const params = new URLSearchParams({ sort, limit: '150' });
+      if (q) params.set('q', q);
+      if (forceRefresh) params.set('refresh', '1');
+      const resp = await fetch(`/api/clips?${params.toString()}`, {
+        headers: { Accept: 'application/json' },
+      });
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      clipsData = await resp.json();
+      renderClipsList();
+    } catch (_) {
+      if (!clipsData) {
+        clipsListEl.innerHTML = '<div class="streamer-logs-empty">Could not load clips right now.</div>';
+      }
+    } finally {
+      clipsLoading = false;
+      if (clipsRefreshBtn) clipsRefreshBtn.classList.remove('is-spinning');
+    }
+  }
+
+  function setClipsDrawerOpen(open) {
+    if (!clipsDrawer || !clipsTabBtn) return;
+    if (open) {
+      if (logsDrawer && logsDrawer.classList.contains('is-open')) {
+        setLogsDrawerOpen(false);
+      }
+      clipsDrawer.hidden = false;
+      requestAnimationFrame(() => clipsDrawer.classList.add('is-open'));
+      clipsTabBtn.setAttribute('aria-expanded', 'true');
+      loadChannelClips(false);
+    } else {
+      closeInlineClipPlayer();
+      clipsDrawer.classList.remove('is-open');
+      clipsTabBtn.setAttribute('aria-expanded', 'false');
+      setTimeout(() => {
+        if (!clipsDrawer.classList.contains('is-open')) clipsDrawer.hidden = true;
+      }, 220);
+    }
+  }
+
+  // Ensure opening Chat Logs closes Clips drawer cleanly
+  if (logsTabBtn) {
+    logsTabBtn.addEventListener('click', () => {
+      if (clipsDrawer && clipsDrawer.classList.contains('is-open')) {
+        setClipsDrawerOpen(false);
+      }
+    }, true);
+  }
+
+  if (clipsTabBtn && clipsDrawer) {
+    clipsTabBtn.addEventListener('click', () => {
+      const isOpen = clipsDrawer.classList.contains('is-open');
+      setClipsDrawerOpen(!isOpen);
+    });
+    if (clipsCloseBtn) {
+      clipsCloseBtn.addEventListener('click', () => setClipsDrawerOpen(false));
+    }
+    if (clipsPlayerClose) {
+      clipsPlayerClose.addEventListener('click', () => closeInlineClipPlayer());
+    }
+    if (clipsRefreshBtn) {
+      clipsRefreshBtn.addEventListener('click', () => loadChannelClips(true));
+    }
+    if (clipsSortSel) {
+      clipsSortSel.addEventListener('change', () => loadChannelClips(false));
+    }
+    if (clipsSearchInput) {
+      clipsSearchInput.addEventListener('input', () => {
+        clearTimeout(clipsSearchTimer);
+        clipsSearchTimer = setTimeout(() => loadChannelClips(false), 220);
+      });
+    }
+    if (clipsCopyAllBtn) {
+      clipsCopyAllBtn.addEventListener('click', async () => {
+        const ok = await copyTextToClipboard(buildClipShareUrl(''));
+        if (ok) {
+          clipsCopyAllBtn.classList.add('is-copied');
+          setTimeout(() => clipsCopyAllBtn.classList.remove('is-copied'), 1400);
+        }
+      });
+    }
+    if (clipsListEl) {
+      clipsListEl.addEventListener('click', async (ev) => {
+        const playBtn = ev.target && ev.target.closest ? ev.target.closest('[data-play-clip]') : null;
+        if (playBtn) {
+          const slug = playBtn.getAttribute('data-play-clip') || '';
+          const clipObj = clipsData && Array.isArray(clipsData.clips)
+            ? clipsData.clips.find((c) => String(c.slug) === slug)
+            : null;
+          if (clipObj) openInlineClipPlayer(clipObj);
+          return;
+        }
+        const copyBtn = ev.target && ev.target.closest ? ev.target.closest('[data-copy-clip]') : null;
+        if (copyBtn) {
+          const slug = copyBtn.getAttribute('data-copy-clip') || '';
+          const ok = await copyTextToClipboard(buildClipShareUrl(slug));
+          if (ok) {
+            copyBtn.classList.add('is-copied');
+            copyBtn.textContent = 'Copied!';
+            setTimeout(() => {
+              copyBtn.classList.remove('is-copied');
+              copyBtn.textContent = 'Copy Link';
+            }, 1400);
+          }
+        }
+      });
+    }
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && clipsDrawer.classList.contains('is-open')) {
+        setClipsDrawerOpen(false);
+      }
+    });
+
+    // Auto-open & play if visited via a shared clip link (?clips=1&clip=<slug>)
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      const clipsParam = (sp.get('clips') || '').trim();
+      const clipSlugParam = (sp.get('clip') || '').trim();
+      if (clipsParam || clipSlugParam) {
+        if (clipSlugParam) pendingClipSlug = clipSlugParam;
+        setClipsDrawerOpen(true);
+      }
+    } catch (_) {}
+  }
+
   updateHeaderAuthUi();
   bindEvents();
   loadThirdPartyEmotes();

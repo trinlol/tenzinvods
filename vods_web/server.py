@@ -623,6 +623,116 @@ def fetch_streamer_chat_logs(
     }
 
 
+_CLIPS_POLL_INTERVAL_SEC = 180.0
+_ALLOWED_CLIP_PERIODS = frozenset({"LAST_DAY", "LAST_WEEK", "LAST_MONTH", "ALL_TIME"})
+
+
+def fetch_twitch_clips(
+    channel: str,
+    *,
+    period: str = "LAST_DAY",
+    max_pages: int = 3,
+    page_size: int = 50,
+) -> list[dict[str, Any]]:
+    """Fetch recent Twitch clips for `channel` via public Twitch GQL."""
+    login = (channel or "").strip().lstrip("@").lower()
+    if not login:
+        return []
+    safe_period = period if period in _ALLOWED_CLIP_PERIODS else "LAST_DAY"
+    query = (
+        "query($login: String!, $first: Int!, $after: Cursor, $period: ClipsPeriod!) { "
+        "user(login: $login) { "
+        "clips(first: $first, after: $after, criteria: { period: $period }) { "
+        "pageInfo { hasNextPage } "
+        "edges { cursor node { "
+        "id slug title url embedURL thumbnailURL viewCount durationSeconds "
+        "createdAt videoOffsetSeconds "
+        "curator { login displayName } "
+        "game { name } "
+        "video { id } "
+        "} } } } }"
+    )
+
+    collected: list[dict[str, Any]] = []
+    seen_slugs: set[str] = set()
+    cursor: str | None = None
+
+    for _ in range(max(1, min(10, int(max_pages)))):
+        body = json.dumps(
+            {
+                "query": query,
+                "variables": {
+                    "login": login,
+                    "first": max(1, min(100, int(page_size))),
+                    "after": cursor,
+                    "period": safe_period,
+                },
+            }
+        ).encode("utf-8")
+        req = urllib.request.Request(
+            "https://gql.twitch.tv/gql",
+            data=body,
+            headers={
+                "Client-ID": _TWITCH_GQL_CLIENT_ID,
+                "Content-Type": "application/json",
+                "User-Agent": "tenzinvods/1.0",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                payload = json.loads(resp.read().decode("utf-8"))
+        except Exception:
+            break
+
+        clips_conn = (((payload or {}).get("data") or {}).get("user") or {}).get("clips") or {}
+        edges = clips_conn.get("edges") or []
+        if not edges:
+            break
+
+        last_cursor: str | None = None
+        for edge in edges:
+            if not isinstance(edge, dict):
+                continue
+            last_cursor = edge.get("cursor") or last_cursor
+            node = edge.get("node")
+            if not isinstance(node, dict):
+                continue
+            slug = str(node.get("slug") or "").strip()
+            url = str(node.get("url") or "").strip()
+            if not slug or not url or slug in seen_slugs:
+                continue
+            seen_slugs.add(slug)
+            curator = node.get("curator") or {}
+            game = node.get("game") or {}
+            video = node.get("video") or {}
+            collected.append(
+                {
+                    "clip_id": str(node.get("id") or slug).strip(),
+                    "slug": slug,
+                    "title": str(node.get("title") or slug).strip(),
+                    "url": url,
+                    "embed_url": str(node.get("embedURL") or f"https://clips.twitch.tv/embed?clip={slug}").strip(),
+                    "thumbnail_url": str(node.get("thumbnailURL") or "").strip(),
+                    "curator_login": str(curator.get("login") or "").strip().lower(),
+                    "curator_name": str(curator.get("displayName") or curator.get("login") or "").strip(),
+                    "game": str(game.get("name") or "").strip(),
+                    "view_count": int(node.get("viewCount") or 0),
+                    "duration_sec": int(round(float(node.get("durationSeconds") or 0))),
+                    "vod_id": str(video.get("id") or "").strip(),
+                    "vod_offset_sec": node.get("videoOffsetSeconds"),
+                    "created_at": str(node.get("createdAt") or "").strip(),
+                }
+            )
+
+        has_next = bool((clips_conn.get("pageInfo") or {}).get("hasNextPage"))
+        if not has_next or not last_cursor or last_cursor == cursor:
+            break
+        cursor = last_cursor
+
+    return collected
+
+
 def _dir_size_bytes(path: Path) -> int:
     total = 0
     try:
@@ -1191,6 +1301,85 @@ def create_app(
         data = _refresh_logs_sync()
         resp = jsonify(data)
         resp.headers["Cache-Control"] = "public, max-age=60"
+        return resp
+
+    _clips_sync_lock = threading.Lock()
+    _clips_sync_state: dict[str, Any] = {"last_sync_ts": 0.0, "syncing": False}
+
+    def _sync_clips_once(seed_week: bool = False) -> int:
+        with _clips_sync_lock:
+            if _clips_sync_state["syncing"]:
+                return 0
+            _clips_sync_state["syncing"] = True
+        added = 0
+        try:
+            if seed_week:
+                week_clips = fetch_twitch_clips(
+                    cfg.twitch_channel, period="LAST_WEEK", max_pages=3
+                )
+                if week_clips:
+                    added += catalog_store.upsert_clips(week_clips)
+            day_clips = fetch_twitch_clips(
+                cfg.twitch_channel, period="LAST_DAY", max_pages=3
+            )
+            if day_clips:
+                added += catalog_store.upsert_clips(day_clips)
+            with _clips_sync_lock:
+                _clips_sync_state["last_sync_ts"] = time.monotonic()
+        except Exception:
+            pass
+        finally:
+            with _clips_sync_lock:
+                _clips_sync_state["syncing"] = False
+        return added
+
+    if store is None and not os.environ.get("PYTEST_CURRENT_TEST"):
+        def _clips_poller_loop() -> None:
+            _sync_clips_once(seed_week=True)
+            while True:
+                time.sleep(_CLIPS_POLL_INTERVAL_SEC)
+                _sync_clips_once(seed_week=False)
+
+        threading.Thread(
+            target=_clips_poller_loop, name="clips-poller", daemon=True
+        ).start()
+
+    @flask_app.get("/api/clips")
+    def api_clips() -> Response:
+        sort_raw = (request.args.get("sort") or "newest").strip().lower()
+        sort_mode = "views" if sort_raw == "views" else "newest"
+        query_str = (request.args.get("q") or "").strip()
+        try:
+            limit = max(1, min(300, int(request.args.get("limit") or "120")))
+        except ValueError:
+            limit = 120
+        force_refresh = (request.args.get("refresh") or "").strip() == "1"
+
+        with _clips_sync_lock:
+            age = time.monotonic() - float(_clips_sync_state.get("last_sync_ts", 0.0))
+
+        if force_refresh and age >= 20.0:
+            _sync_clips_once(seed_week=False)
+        elif age >= _CLIPS_POLL_INTERVAL_SEC and not os.environ.get("PYTEST_CURRENT_TEST"):
+            threading.Thread(
+                target=_sync_clips_once,
+                kwargs={"seed_week": False},
+                name="clips-refresh",
+                daemon=True,
+            ).start()
+
+        clips, total_count = catalog_store.list_clips(
+            limit=limit, sort=sort_mode, query=query_str
+        )
+        resp = jsonify(
+            {
+                "ok": True,
+                "channel": cfg.twitch_channel,
+                "total_count": total_count,
+                "clips": clips,
+            }
+        )
+        resp.headers["Cache-Control"] = "no-store"
         return resp
 
     @flask_app.get("/api/catalog")

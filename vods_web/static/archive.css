@@ -3016,12 +3016,20 @@ a.vod-yt-menu-item:hover {
    Left-Side Streamer Twitch Chat Logs Tab & Slide-Out Drawer
    ========================================================================== */
 
-.streamer-logs-tab {
+.left-edge-dock {
   position: fixed;
   left: 0;
   top: 50%;
   transform: translateY(-50%);
   z-index: 40;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+
+.streamer-logs-tab {
+  position: relative;
   display: inline-flex;
   flex-direction: column;
   align-items: center;
@@ -3040,6 +3048,15 @@ a.vod-yt-menu-item:hover {
   cursor: pointer;
   box-shadow: 4px 6px 20px rgba(0, 0, 0, 0.35);
   transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, transform 0.2s ease;
+}
+
+.streamer-logs-tab--clips svg {
+  color: #38bdf8;
+}
+
+.streamer-logs-tab--clips:hover,
+.streamer-logs-tab--clips[aria-expanded="true"] {
+  border-color: rgba(56, 189, 248, 0.55);
 }
 
 .streamer-logs-tab svg {
@@ -3330,17 +3347,265 @@ a.vod-yt-menu-item:hover {
 }
 
 @media (max-width: 640px) {
-  .streamer-logs-tab {
+  .left-edge-dock {
     top: auto;
-    bottom: 18px;
+    bottom: 16px;
+    left: 10px;
     transform: none;
     flex-direction: row;
-    padding: 0.48rem 0.72rem;
+    gap: 0.4rem;
+  }
+  .streamer-logs-tab {
+    flex-direction: row;
+    padding: 0.46rem 0.7rem;
+    border-left: 1px solid var(--border-subtle);
+    border-radius: 8px;
   }
   .streamer-logs-tab span {
     writing-mode: horizontal-tb;
     transform: none;
   }
+}
+
+/* ==========================================================================
+   Channel Clips Log Drawer
+   ========================================================================== */
+
+.clips-drawer {
+  width: min(410px, calc(100vw - 20px));
+}
+
+.clips-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.clips-search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 32px;
+  padding: 0 0.65rem;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: #141518;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.8rem;
+}
+
+.clips-search-input:focus {
+  outline: none;
+  border-color: rgba(56, 189, 248, 0.6);
+}
+
+.clips-sort-select {
+  width: auto;
+  flex: 0 0 auto;
+}
+
+.clips-player-wrap {
+  border-bottom: 1px solid var(--border-subtle);
+  background: #111317;
+}
+
+.clips-player-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.45rem 0.7rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.clips-player-title {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.clips-player-slot {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #000;
+}
+
+.clips-player-slot iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.clip-log-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.48rem;
+  padding: 0.6rem;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.clip-log-card:hover {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.clip-log-card.is-highlighted {
+  border-color: rgba(56, 189, 248, 0.75);
+  background: rgba(56, 189, 248, 0.11);
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.2);
+}
+
+.clip-card-top {
+  display: flex;
+  gap: 0.65rem;
+  align-items: flex-start;
+}
+
+.clip-thumb-btn {
+  position: relative;
+  flex: 0 0 124px;
+  width: 124px;
+  aspect-ratio: 16 / 9;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #0f1013;
+  cursor: pointer;
+}
+
+.clip-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.clip-thumb-play {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(0, 0, 0, 0.28);
+  color: #ffffff;
+  opacity: 0.85;
+  transition: background-color 0.15s ease, opacity 0.15s ease;
+}
+
+.clip-thumb-btn:hover .clip-thumb-play {
+  background: rgba(0, 0, 0, 0.45);
+  opacity: 1;
+}
+
+.clip-thumb-play svg {
+  width: 24px;
+  height: 24px;
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.65));
+}
+
+.clip-thumb-dur {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  padding: 0.08rem 0.32rem;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.8);
+  color: #ffffff;
+  font-size: 0.66rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.clip-card-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.24rem;
+}
+
+.clip-card-title {
+  margin: 0;
+  font-size: 0.84rem;
+  font-weight: 600;
+  line-height: 1.32;
+  color: var(--text-primary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.clip-card-meta {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.45rem;
+}
+
+.clip-card-curator {
+  color: #93c5fd;
+  font-weight: 500;
+}
+
+.clip-card-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.38rem;
+  padding-top: 0.15rem;
+}
+
+.clip-action-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  height: 24px;
+  padding: 0 0.5rem;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 0.71rem;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+  transition: color 0.14s ease, border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.clip-action-pill:hover {
+  color: #ffffff;
+  border-color: var(--border-hover);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.clip-action-pill--vod {
+  color: #d6bcfa;
+  border-color: rgba(169, 112, 255, 0.35);
+  background: rgba(145, 70, 255, 0.12);
+}
+
+.clip-action-pill--vod:hover {
+  background: rgba(145, 70, 255, 0.24);
+  color: #ffffff;
+}
+
+.clip-action-pill.is-copied {
+  color: #86efac;
+  border-color: rgba(74, 222, 128, 0.4);
+  background: rgba(74, 222, 128, 0.12);
 }
 
 /* ==========================================================================

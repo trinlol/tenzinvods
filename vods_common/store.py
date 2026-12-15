@@ -93,6 +93,28 @@ CREATE TABLE IF NOT EXISTS kv_state (
     value TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS clips (
+    clip_id TEXT PRIMARY KEY,
+    slug TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    url TEXT NOT NULL,
+    embed_url TEXT NOT NULL DEFAULT '',
+    thumbnail_url TEXT NOT NULL DEFAULT '',
+    curator_login TEXT NOT NULL DEFAULT '',
+    curator_name TEXT NOT NULL DEFAULT '',
+    game TEXT NOT NULL DEFAULT '',
+    view_count INTEGER NOT NULL DEFAULT 0,
+    duration_sec INTEGER NOT NULL DEFAULT 0,
+    vod_id TEXT NOT NULL DEFAULT '',
+    vod_offset_sec INTEGER,
+    created_at TEXT NOT NULL,
+    first_seen_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_clips_created_at ON clips(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_clips_views ON clips(view_count DESC, created_at DESC);
 """
 
 
@@ -988,6 +1010,178 @@ class CatalogStore:
                 (clean_prefix + "%",),
             ).fetchall()
         return {str(r["key"]): str(r["value"] or "") for r in rows}
+
+    # ------------------------------------------------------------------
+    # Channel clips log (permanent archive of discovered Twitch clips)
+    # ------------------------------------------------------------------
+
+    def upsert_clips(self, clips: list[dict[str, Any]]) -> int:
+        """Insert newly discovered clips and update view counts/metadata on existing ones."""
+        if not clips:
+            return 0
+        now = utc_now_iso()
+        inserted = 0
+        with self._connect() as conn:
+            for c in clips:
+                if not isinstance(c, dict):
+                    continue
+                clip_id = str(c.get("clip_id") or c.get("id") or "").strip()
+                slug = str(c.get("slug") or "").strip()
+                url = str(c.get("url") or "").strip()
+                if not slug or not url:
+                    continue
+                if not clip_id:
+                    clip_id = slug
+                title = str(c.get("title") or slug).strip()
+                embed_url = str(c.get("embed_url") or c.get("embedURL") or "").strip()
+                thumb = str(c.get("thumbnail_url") or c.get("thumbnailURL") or "").strip()
+                curator_login = str(c.get("curator_login") or "").strip().lower()
+                curator_name = str(c.get("curator_name") or curator_login).strip()
+                game = str(c.get("game") or "").strip()
+                try:
+                    view_count = max(0, int(c.get("view_count") or 0))
+                except (TypeError, ValueError):
+                    view_count = 0
+                try:
+                    duration_sec = max(0, int(round(float(c.get("duration_sec") or 0))))
+                except (TypeError, ValueError):
+                    duration_sec = 0
+                vod_id = str(c.get("vod_id") or "").strip()
+                raw_offset = c.get("vod_offset_sec")
+                try:
+                    vod_offset_sec = int(raw_offset) if raw_offset is not None else None
+                except (TypeError, ValueError):
+                    vod_offset_sec = None
+                created_at = str(c.get("created_at") or now).strip()
+
+                existing = conn.execute(
+                    "SELECT clip_id FROM clips WHERE clip_id = ? OR slug = ?",
+                    (clip_id, slug),
+                ).fetchone()
+                if existing is None:
+                    inserted += 1
+                    conn.execute(
+                        """
+                        INSERT INTO clips (
+                            clip_id, slug, title, url, embed_url, thumbnail_url,
+                            curator_login, curator_name, game, view_count, duration_sec,
+                            vod_id, vod_offset_sec, created_at, first_seen_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            clip_id,
+                            slug,
+                            title,
+                            url,
+                            embed_url,
+                            thumb,
+                            curator_login,
+                            curator_name,
+                            game,
+                            view_count,
+                            duration_sec,
+                            vod_id,
+                            vod_offset_sec,
+                            created_at,
+                            now,
+                            now,
+                        ),
+                    )
+                else:
+                    conn.execute(
+                        """
+                        UPDATE clips
+                        SET title = ?,
+                            thumbnail_url = CASE WHEN ? != '' THEN ? ELSE thumbnail_url END,
+                            game = CASE WHEN ? != '' THEN ? ELSE game END,
+                            view_count = MAX(view_count, ?),
+                            duration_sec = CASE WHEN ? > 0 THEN ? ELSE duration_sec END,
+                            vod_id = CASE WHEN ? != '' THEN ? ELSE vod_id END,
+                            vod_offset_sec = COALESCE(?, vod_offset_sec),
+                            updated_at = ?
+                        WHERE clip_id = ?
+                        """,
+                        (
+                            title,
+                            thumb,
+                            thumb,
+                            game,
+                            game,
+                            view_count,
+                            duration_sec,
+                            duration_sec,
+                            vod_id,
+                            vod_id,
+                            vod_offset_sec,
+                            now,
+                            str(existing["clip_id"]),
+                        ),
+                    )
+        return inserted
+
+    def list_clips(
+        self,
+        *,
+        limit: int = 100,
+        sort: str = "newest",
+        query: str = "",
+    ) -> tuple[list[dict[str, Any]], int]:
+        """Return (matching_clips, total_saved_clips) ordered by newest or views."""
+        clamped = max(1, min(500, int(limit)))
+        order_sql = (
+            "view_count DESC, created_at DESC"
+            if sort == "views"
+            else "created_at DESC, view_count DESC"
+        )
+        clean_q = (query or "").strip()
+        with self._connect() as conn:
+            total_row = conn.execute("SELECT COUNT(*) AS cnt FROM clips").fetchone()
+            total_count = int(total_row["cnt"]) if total_row else 0
+            if clean_q:
+                like = f"%{clean_q.lower()}%"
+                rows = conn.execute(
+                    f"""
+                    SELECT * FROM clips
+                    WHERE LOWER(title) LIKE ?
+                       OR LOWER(curator_name) LIKE ?
+                       OR LOWER(curator_login) LIKE ?
+                       OR LOWER(game) LIKE ?
+                    ORDER BY {order_sql}
+                    LIMIT ?
+                    """,
+                    (like, like, like, like, clamped),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    f"SELECT * FROM clips ORDER BY {order_sql} LIMIT ?",
+                    (clamped,),
+                ).fetchall()
+
+        items = [
+            {
+                "clip_id": str(r["clip_id"]),
+                "slug": str(r["slug"]),
+                "title": str(r["title"]),
+                "url": str(r["url"]),
+                "embed_url": str(r["embed_url"] or ""),
+                "thumbnail_url": str(r["thumbnail_url"] or ""),
+                "curator_login": str(r["curator_login"] or ""),
+                "curator_name": str(r["curator_name"] or ""),
+                "game": str(r["game"] or ""),
+                "view_count": int(r["view_count"] or 0),
+                "duration_sec": int(r["duration_sec"] or 0),
+                "vod_id": str(r["vod_id"] or ""),
+                "vod_offset_sec": (
+                    int(r["vod_offset_sec"])
+                    if r["vod_offset_sec"] is not None
+                    else None
+                ),
+                "created_at": str(r["created_at"]),
+                "first_seen_at": str(r["first_seen_at"]),
+            }
+            for r in rows
+        ]
+        return items, total_count
 
     # ------------------------------------------------------------------
     # Pipeline run logging

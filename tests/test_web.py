@@ -892,3 +892,76 @@ def test_streamer_logs_endpoint_filters_and_sorts(web_env, monkeypatch):
     assert msgs[0]["emotes"] == [{"id": "emotesv2_abc", "start": 0, "end": 10}]
     assert msgs[1]["channel"] == "tenzinniznet"
     assert all(m["id"] != "m_sys" for m in msgs)
+
+
+def test_clips_storage_and_api_endpoint(web_env, monkeypatch):
+    from vods_web import server as web_server
+
+    _, client, store, _ = web_env
+
+    sample_clips = [
+        {
+            "clip_id": "101",
+            "slug": "FirstClipSlug",
+            "title": "Funny moment in GTA",
+            "url": "https://www.twitch.tv/tenzinniznet/clip/FirstClipSlug",
+            "embed_url": "https://clips.twitch.tv/embed?clip=FirstClipSlug",
+            "thumbnail_url": "https://static-cdn.jtvnw.net/clip1.jpg",
+            "curator_login": "c_l_o_b",
+            "curator_name": "c_l_o_b",
+            "game": "Grand Theft Auto VI",
+            "view_count": 50,
+            "duration_sec": 30,
+            "vod_id": "2953075682",
+            "vod_offset_sec": 1200,
+            "created_at": "2026-12-15T01:00:00Z",
+        },
+        {
+            "clip_id": "102",
+            "slug": "SecondClipSlug",
+            "title": "Brand new clip",
+            "url": "https://www.twitch.tv/tenzinniznet/clip/SecondClipSlug",
+            "embed_url": "https://clips.twitch.tv/embed?clip=SecondClipSlug",
+            "thumbnail_url": "https://static-cdn.jtvnw.net/clip2.jpg",
+            "curator_login": "rolungs",
+            "curator_name": "rolungs",
+            "game": "Just Chatting",
+            "view_count": 5,
+            "duration_sec": 15,
+            "vod_id": "2953075682",
+            "vod_offset_sec": 2400,
+            "created_at": "2026-12-15T04:00:00Z",
+        },
+    ]
+
+    monkeypatch.setattr(
+        web_server,
+        "fetch_twitch_clips",
+        lambda channel, period="LAST_DAY", max_pages=3, page_size=50: sample_clips,
+    )
+
+    # Refresh ingests and persists clips into SQLite
+    r_ref = client.get("/api/clips?refresh=1&sort=newest")
+    assert r_ref.status_code == 200
+    body = r_ref.get_json()
+    assert body["ok"] is True
+    assert body["total_count"] == 2
+    assert [c["slug"] for c in body["clips"]] == ["SecondClipSlug", "FirstClipSlug"]
+
+    # Sort by views works
+    r_views = client.get("/api/clips?sort=views")
+    assert [c["slug"] for c in r_views.get_json()["clips"]] == [
+        "FirstClipSlug",
+        "SecondClipSlug",
+    ]
+
+    # Search by clipper or title works
+    r_search = client.get("/api/clips?q=c_l_o_b")
+    assert [c["slug"] for c in r_search.get_json()["clips"]] == ["FirstClipSlug"]
+
+    # Re-upserting with higher views updates without duplicating
+    updated = dict(sample_clips[0], view_count=120)
+    assert store.upsert_clips([updated]) == 0
+    clips_after, total_after = store.list_clips(sort="views")
+    assert total_after == 2
+    assert clips_after[0]["view_count"] == 120
