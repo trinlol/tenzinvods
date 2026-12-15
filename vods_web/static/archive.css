@@ -120,8 +120,10 @@ button, input, select {
    ========================================================================== */
 
 .site-header {
+  position: relative;
+  z-index: 5;
   border-bottom: 1px solid var(--border-subtle);
-  background: var(--bg-canvas);
+  background: rgba(24, 25, 28, 0.9);
 }
 
 .header-inner {
@@ -151,54 +153,127 @@ button, input, select {
   opacity: 0.8;
 }
 
-/* Seasonal title accents (Christmas: Dec 1-27, New Year: Dec 28-Jan 3) */
-.site-title.is-holiday-christmas {
-  padding-top: 0.25rem;
-}
-
-.site-title.is-holiday-christmas a {
-  text-shadow: 0 1px 6px rgba(186, 224, 255, 0.16);
-}
-
-.title-snow-cap {
-  position: absolute;
-  left: -4px;
-  top: -6px;
-  width: calc(100% + 8px);
-  height: auto;
-  max-height: 20px;
-  object-fit: fill;
-  z-index: 3;
-  pointer-events: none;
-  user-select: none;
-  opacity: 0.95;
-  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.35));
-}
-
-.site-title.is-holiday-newyear {
-  padding: 0.3rem 0.55rem;
-  margin-left: -0.55rem;
-  border-radius: 10px;
-  background: radial-gradient(
-    ellipse 95% 110% at 50% 50%,
-    rgba(253, 230, 138, 0.08) 0%,
-    rgba(167, 139, 250, 0.04) 55%,
-    transparent 100%
-  );
-}
-
-.site-title.is-holiday-newyear a {
-  color: #fdf8eb;
-  text-shadow:
-    0 0 14px rgba(253, 230, 138, 0.34),
-    0 1px 2px rgba(0, 0, 0, 0.45);
-}
-
-.title-holiday-canvas {
-  position: absolute;
-  z-index: 1;
+/* Seasonal background & box-edge snow accents (Christmas: Dec 1-27, New Year: Dec 28-Jan 3) */
+.holiday-bg-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
   pointer-events: none;
   display: block;
+}
+
+.main-shell,
+.archive-footer {
+  position: relative;
+  z-index: 1;
+}
+
+.header-auth,
+.header-right-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.holiday-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.36rem;
+  height: 34px;
+  padding: 0 0.68rem;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.holiday-toggle-btn svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.holiday-toggle-btn:hover {
+  color: var(--text-primary);
+  border-color: var(--border-hover);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.holiday-toggle-btn.is-active {
+  color: #dbeeff;
+  border-color: rgba(147, 197, 253, 0.38);
+  background: rgba(147, 197, 253, 0.1);
+}
+
+body.is-holiday-newyear .holiday-toggle-btn.is-active {
+  color: #fef3c7;
+  border-color: rgba(253, 230, 138, 0.4);
+  background: rgba(253, 230, 138, 0.1);
+}
+
+/* Snow cap resting cleanly on the top edge of the chat box, legal/FAQ box, and playlists box */
+body.is-holiday-christmas .chat-sidebar {
+  overflow: visible;
+}
+
+body.is-holiday-christmas .chat-sidebar-header {
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+}
+
+body.is-holiday-christmas .chat-sidebar-list {
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+}
+
+body.is-holiday-christmas .chat-sidebar-list.is-live-embed {
+  border-radius: var(--radius-lg);
+}
+
+body.is-holiday-christmas .chat-sidebar::before,
+body.is-holiday-christmas .legal-card::before,
+body.is-holiday-christmas .yt-playlists-panel::before {
+  content: "";
+  position: absolute;
+  left: -2px;
+  top: -12px;
+  width: calc(100% + 4px);
+  height: 22px;
+  background: url('/static/snow-cap.png') no-repeat center top / 100% 100%;
+  pointer-events: none;
+  z-index: 8;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.28));
+}
+
+body.is-holiday-christmas .legal-card {
+  position: relative;
+}
+
+body.is-holiday-christmas .legal-card::before {
+  top: -14px;
+  height: 28px;
+}
+
+body.is-holiday-christmas .yt-playlists-panel {
+  overflow: visible;
+}
+
+body.is-holiday-christmas .yt-playlists-panel::before {
+  top: -9px;
+  height: 16px;
+}
+
+@media (max-width: 720px) {
+  .holiday-toggle-btn span {
+    display: none;
+  }
+  .holiday-toggle-btn {
+    padding: 0 0.5rem;
+  }
 }
 
 .header-meta {
