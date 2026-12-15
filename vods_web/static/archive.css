@@ -170,83 +170,6 @@ button, input, select {
   z-index: 1;
 }
 
-.header-auth,
-.header-right-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.holiday-toggle-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.36rem;
-  height: 34px;
-  padding: 0 0.68rem;
-  border-radius: 6px;
-  border: 1px solid var(--border-subtle);
-  background: rgba(255, 255, 255, 0.03);
-  color: var(--text-muted);
-  font-size: 0.78rem;
-  font-weight: 500;
-  cursor: pointer;
-  transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
-}
-
-.holiday-toggle-btn svg {
-  width: 14px;
-  height: 14px;
-  flex-shrink: 0;
-}
-
-.holiday-toggle-btn:hover {
-  color: var(--text-primary);
-  border-color: var(--border-hover);
-  background: rgba(255, 255, 255, 0.06);
-}
-
-.holiday-toggle-btn.is-active {
-  color: #dbeeff;
-  border-color: rgba(147, 197, 253, 0.38);
-  background: rgba(147, 197, 253, 0.1);
-}
-
-body.is-holiday-newyear .holiday-toggle-btn.is-active {
-  color: #fef3c7;
-  border-color: rgba(253, 230, 138, 0.4);
-  background: rgba(253, 230, 138, 0.1);
-}
-
-body.is-holiday-valentines .holiday-toggle-btn.is-active {
-  color: #fecdd3;
-  border-color: rgba(251, 113, 133, 0.42);
-  background: rgba(251, 113, 133, 0.11);
-}
-
-body.is-holiday-stpatricks .holiday-toggle-btn.is-active {
-  color: #bbf7d0;
-  border-color: rgba(52, 211, 153, 0.42);
-  background: rgba(16, 185, 129, 0.12);
-}
-
-body.is-holiday-summer .holiday-toggle-btn.is-active {
-  color: #fde68a;
-  border-color: rgba(251, 191, 36, 0.42);
-  background: rgba(251, 191, 36, 0.11);
-}
-
-body.is-holiday-july4 .holiday-toggle-btn.is-active {
-  color: #dbeafe;
-  border-color: rgba(96, 165, 250, 0.45);
-  background: linear-gradient(90deg, rgba(239, 68, 68, 0.14), rgba(255, 255, 255, 0.08), rgba(59, 130, 246, 0.16));
-}
-
-body.is-holiday-halloween .holiday-toggle-btn.is-active {
-  color: #fed7aa;
-  border-color: rgba(251, 146, 60, 0.45);
-  background: rgba(249, 115, 22, 0.13);
-}
-
 /* Snow cap resting cleanly on the top edge of the chat box, legal/FAQ box, and playlists box */
 body.is-holiday-christmas .chat-sidebar {
   overflow: visible;
@@ -370,15 +293,6 @@ body.is-holiday-halloween .legal-card::before {
   z-index: 7;
   opacity: 0.24;
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 80'%3E%3Cg fill='none' stroke='%23e2e8f0' stroke-width='1'%3E%3Cpath d='M80 0 L0 0 M80 0 L80 80 M80 0 L12 34 M80 0 L34 68 M80 0 L56 78 M80 0 L22 14'/%3E%3Cpath d='M60 0 Q58 14 48 18 Q44 28 32 30 Q26 42 16 44'/%3E%3Cpath d='M40 0 Q38 22 24 30 Q18 44 4 50'/%3E%3Cpath d='M70 0 Q68 8 64 10 Q62 16 56 18'/%3E%3C/g%3E%3C/svg%3E") no-repeat top right / contain;
-}
-
-@media (max-width: 720px) {
-  .holiday-toggle-btn span {
-    display: none;
-  }
-  .holiday-toggle-btn {
-    padding: 0 0.5rem;
-  }
 }
 
 .header-meta {

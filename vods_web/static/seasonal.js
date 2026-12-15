@@ -1,4 +1,4 @@
-/* Seasonal themes with automatic calendar scheduling & top-bar toggle:
+/* Seasonal themes with automatic calendar scheduling:
  * - New Year:         Dec 28 - Jan 3   (?holiday=newyear)
  * - Valentine's Day:  Feb 14           (?holiday=valentines)
  * - St. Patrick's:    Mar 17           (?holiday=stpatricks)
@@ -11,44 +11,14 @@
 (() => {
   'use strict';
 
-  const STORAGE_KEY = 'vods_holiday_fx_off_v1';
-
-  const THEME_META = {
-    christmas: {
-      label: 'Snow',
-      bodyClass: 'is-holiday-christmas',
-      icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M12 2v20M2 12h20M4.93 4.93l14.14 14.14M19.07 4.93 4.93 19.07M9.5 4.5 12 7l2.5-2.5M9.5 19.5 12 17l2.5 2.5M4.5 9.5 7 12l-2.5 2.5M19.5 9.5 17 12l2.5 2.5"/></svg>',
-    },
-    newyear: {
-      label: 'Fireworks',
-      bodyClass: 'is-holiday-newyear',
-      icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2 14.2 8.8 21 11l-6.8 2.2L12 20l-2.2-6.8L3 11l6.8-2.2L12 2zm7 13 1 3 3 1-3 1-1 3-1-3-3-1 3-1 1-3z"/></svg>',
-    },
-    valentines: {
-      label: 'Hearts',
-      bodyClass: 'is-holiday-valentines',
-      icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>',
-    },
-    stpatricks: {
-      label: 'Clover',
-      bodyClass: 'is-holiday-stpatricks',
-      icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 11.5c-1.8 0-3.5-1.4-3.5-3.5S10.1 4.5 12 4.5s3.5 1.4 3.5 3.5-1.7 3.5-3.5 3.5zm-.5 1c0 1.8-1.4 3.5-3.5 3.5S4.5 14.4 4.5 12.5 5.9 9 8 9s3.5 1.7 3.5 3.5zm1 0c0-1.8 1.4-3.5 3.5-3.5s3.5 1.6 3.5 3.5-1.4 3.5-3.5 3.5-3.5-1.7-3.5-3.5zm-.5 1.5c.6 2.2 1.2 4.3 2.5 6.2l-1.5.8c-1.1-1.7-1.7-3.6-2.1-5.6L12 14z"/></svg>',
-    },
-    summer: {
-      label: 'Summer',
-      bodyClass: 'is-holiday-summer',
-      icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2" fill="currentColor"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M12 2.5v2.4M12 19.1v2.4M2.5 12h2.4M19.1 12h2.4M5.3 5.3l1.7 1.7M17 17l1.7 1.7M18.7 5.3 17 7M7 17l-1.7 1.7"/></svg>',
-    },
-    july4: {
-      label: 'Fireworks',
-      bodyClass: 'is-holiday-july4',
-      icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z"/></svg>',
-    },
-    halloween: {
-      label: 'Spooky',
-      bodyClass: 'is-holiday-halloween',
-      icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z"/></svg>',
-    },
+  const THEME_CLASSES = {
+    christmas: 'is-holiday-christmas',
+    newyear: 'is-holiday-newyear',
+    valentines: 'is-holiday-valentines',
+    stpatricks: 'is-holiday-stpatricks',
+    summer: 'is-holiday-summer',
+    july4: 'is-holiday-july4',
+    halloween: 'is-holiday-halloween',
   };
 
   function detectHolidayMode() {
@@ -93,20 +63,6 @@
     if ((month === 6 && day >= 21) || month === 7 || month === 8) return 'summer';
     if (month === 10 && day === 31) return 'halloween';
     return '';
-  }
-
-  function isUserDisabled() {
-    try {
-      return window.localStorage.getItem(STORAGE_KEY) === '1';
-    } catch (_) {
-      return false;
-    }
-  }
-
-  function setUserDisabled(disabled) {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, disabled ? '1' : '0');
-    } catch (_) {}
   }
 
   function createBgCanvas() {
@@ -554,80 +510,16 @@
     }
   }
 
-  function mountToggleButton(mode, enabled, onToggle) {
-    const headerInner = document.querySelector('.header-inner');
-    const meta = THEME_META[mode];
-    if (!headerInner || !meta) return null;
-
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.id = 'holiday-fx-toggle';
-    btn.className = 'holiday-toggle-btn';
-
-    function syncVisual(isOn) {
-      btn.setAttribute('aria-pressed', isOn ? 'true' : 'false');
-      btn.classList.toggle('is-active', isOn);
-      btn.title = isOn ? `Turn ${meta.label.toLowerCase()} off` : `Turn ${meta.label.toLowerCase()} on`;
-      btn.innerHTML = `${meta.icon}<span>${meta.label}</span>`;
-    }
-
-    syncVisual(enabled);
-    btn.addEventListener('click', () => {
-      const next = onToggle();
-      syncVisual(next);
-    });
-
-    const authSlot = headerInner.querySelector('#header-twitch-auth');
-    if (authSlot) {
-      authSlot.insertBefore(btn, authSlot.firstChild);
-    } else {
-      const lastEl = headerInner.lastElementChild;
-      if (lastEl && !lastEl.classList.contains('header-socials')) {
-        const wrap = document.createElement('div');
-        wrap.className = 'header-right-group';
-        headerInner.insertBefore(wrap, lastEl);
-        wrap.appendChild(btn);
-        wrap.appendChild(lastEl);
-      } else {
-        headerInner.appendChild(btn);
-      }
-    }
-
-    return btn;
-  }
-
   function init() {
     const mode = detectHolidayMode();
-    if (!mode || !THEME_META[mode]) return;
+    if (!mode || !THEME_CLASSES[mode]) return;
 
     const reducedMotion =
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-    const allClasses = Object.values(THEME_META).map((m) => m.bodyClass);
-    let enabled = !isUserDisabled();
-    let stopEngine = null;
-
-    function applyState() {
-      if (stopEngine) {
-        stopEngine();
-        stopEngine = null;
-      }
-      allClasses.forEach((cls) => document.body.classList.remove(cls));
-      if (!enabled) return;
-
-      document.body.classList.add(THEME_META[mode].bodyClass);
-      stopEngine = startEngineForMode(mode, reducedMotion);
-    }
-
-    mountToggleButton(mode, enabled, () => {
-      enabled = !enabled;
-      setUserDisabled(!enabled);
-      applyState();
-      return enabled;
-    });
-
-    applyState();
+    document.body.classList.add(THEME_CLASSES[mode]);
+    startEngineForMode(mode, reducedMotion);
   }
 
   if (document.readyState === 'loading') {
