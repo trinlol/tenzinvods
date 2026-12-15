@@ -510,6 +510,29 @@
     }
   }
 
+  function mountChristmasTitleLights() {
+    const titleEl = document.querySelector('.site-title');
+    if (!titleEl || titleEl.querySelector('.title-xmas-lights')) return;
+    titleEl.classList.add('has-xmas-lights');
+
+    const wrap = document.createElement('span');
+    wrap.className = 'title-xmas-lights';
+    wrap.setAttribute('aria-hidden', 'true');
+    wrap.innerHTML =
+      '<svg viewBox="0 0 240 22" preserveAspectRatio="none" focusable="false">' +
+      '<path class="xmas-wire" d="M2 5 Q 32 14, 62 5 T 122 6 T 182 6 T 238 5" fill="none" />' +
+      '<g class="xmas-bulb b1"><rect class="xmas-cap" x="15.5" y="6.8" width="3" height="2" rx="0.6" /><ellipse class="xmas-glass" cx="17" cy="11.2" rx="2.3" ry="3.2" /></g>' +
+      '<g class="xmas-bulb b2"><rect class="xmas-cap" x="44.5" y="8.6" width="3" height="2" rx="0.6" /><ellipse class="xmas-glass" cx="46" cy="13.0" rx="2.3" ry="3.2" /></g>' +
+      '<g class="xmas-bulb b3"><rect class="xmas-cap" x="76.5" y="5.5" width="3" height="2" rx="0.6" /><ellipse class="xmas-glass" cx="78" cy="9.9" rx="2.3" ry="3.2" /></g>' +
+      '<g class="xmas-bulb b4"><rect class="xmas-cap" x="108.5" y="8.4" width="3" height="2" rx="0.6" /><ellipse class="xmas-glass" cx="110" cy="12.8" rx="2.3" ry="3.2" /></g>' +
+      '<g class="xmas-bulb b5"><rect class="xmas-cap" x="140.5" y="5.6" width="3" height="2" rx="0.6" /><ellipse class="xmas-glass" cx="142" cy="10.0" rx="2.3" ry="3.2" /></g>' +
+      '<g class="xmas-bulb b6"><rect class="xmas-cap" x="172.5" y="8.2" width="3" height="2" rx="0.6" /><ellipse class="xmas-glass" cx="174" cy="12.6" rx="2.3" ry="3.2" /></g>' +
+      '<g class="xmas-bulb b7"><rect class="xmas-cap" x="202.5" y="5.6" width="3" height="2" rx="0.6" /><ellipse class="xmas-glass" cx="204" cy="10.0" rx="2.3" ry="3.2" /></g>' +
+      '<g class="xmas-bulb b8"><rect class="xmas-cap" x="225.5" y="6.8" width="3" height="2" rx="0.6" /><ellipse class="xmas-glass" cx="227" cy="11.2" rx="2.3" ry="3.2" /></g>' +
+      '</svg>';
+    titleEl.appendChild(wrap);
+  }
+
   function init() {
     const mode = detectHolidayMode();
     if (!mode || !THEME_CLASSES[mode]) return;
@@ -519,6 +542,9 @@
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     document.body.classList.add(THEME_CLASSES[mode]);
+    if (mode === 'christmas') {
+      mountChristmasTitleLights();
+    }
     startEngineForMode(mode, reducedMotion);
   }
 

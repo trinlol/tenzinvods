@@ -171,6 +171,65 @@ button, input, select {
 }
 
 /* Snow cap resting cleanly on the top edge of the chat box, legal/FAQ box, and playlists box */
+.site-title.has-xmas-lights {
+  padding-top: 0.45rem;
+}
+
+.site-title.has-xmas-lights a {
+  text-shadow: 0 0 12px rgba(255, 214, 145, 0.22);
+}
+
+.title-xmas-lights {
+  position: absolute;
+  left: -4px;
+  right: -4px;
+  top: -8px;
+  height: 18px;
+  z-index: 3;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.title-xmas-lights svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow: visible;
+}
+
+.title-xmas-lights .xmas-wire {
+  stroke: rgba(180, 195, 185, 0.32);
+  stroke-width: 1.15;
+}
+
+.title-xmas-lights .xmas-cap {
+  fill: #2f3b35;
+}
+
+.title-xmas-lights .xmas-glass {
+  animation: xmas-twinkle 3.2s ease-in-out infinite;
+}
+
+.title-xmas-lights .b1 .xmas-glass { fill: #ffd166; filter: drop-shadow(0 0 5px rgba(255, 209, 102, 0.9)); animation-delay: 0s; }
+.title-xmas-lights .b2 .xmas-glass { fill: #f87171; filter: drop-shadow(0 0 5px rgba(248, 113, 113, 0.85)); animation-delay: 0.45s; }
+.title-xmas-lights .b3 .xmas-glass { fill: #4ade80; filter: drop-shadow(0 0 5px rgba(74, 222, 128, 0.8)); animation-delay: 0.9s; }
+.title-xmas-lights .b4 .xmas-glass { fill: #7dd3fc; filter: drop-shadow(0 0 5px rgba(125, 211, 252, 0.85)); animation-delay: 1.35s; }
+.title-xmas-lights .b5 .xmas-glass { fill: #fb923c; filter: drop-shadow(0 0 5px rgba(251, 146, 60, 0.85)); animation-delay: 1.8s; }
+.title-xmas-lights .b6 .xmas-glass { fill: #f87171; filter: drop-shadow(0 0 5px rgba(248, 113, 113, 0.85)); animation-delay: 2.25s; }
+.title-xmas-lights .b7 .xmas-glass { fill: #ffd166; filter: drop-shadow(0 0 5px rgba(255, 209, 102, 0.9)); animation-delay: 0.7s; }
+.title-xmas-lights .b8 .xmas-glass { fill: #4ade80; filter: drop-shadow(0 0 5px rgba(74, 222, 128, 0.8)); animation-delay: 1.55s; }
+
+@keyframes xmas-twinkle {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .title-xmas-lights .xmas-glass {
+    animation: none;
+    opacity: 0.9;
+  }
+}
 body.is-holiday-christmas .chat-sidebar {
   overflow: visible;
 }
