@@ -594,23 +594,87 @@ def create_app(
         resp.headers["Cache-Control"] = "public, max-age=30"
         return resp
 
-    _emotes_cache: dict[str, Any] = {"ts": 0.0, "data": None}
+    _emotes_cache_path = cfg.db_path.parent / "emotes_cache.json"
+    _emotes_cache: dict[str, Any] = {"ts": 0.0, "data": None, "refreshing": False}
+    _emotes_lock = threading.Lock()
+
+    def _load_emotes_from_disk() -> None:
+        try:
+            if not _emotes_cache_path.is_file():
+                return
+            raw = json.loads(_emotes_cache_path.read_text(encoding="utf-8"))
+            if (
+                isinstance(raw, dict)
+                and raw.get("channel", "").lower() == cfg.twitch_channel.lower()
+                and isinstance(raw.get("emotes"), dict)
+                and raw.get("emotes")
+            ):
+                mtime = _emotes_cache_path.stat().st_mtime
+                age = max(0.0, time.time() - mtime)
+                with _emotes_lock:
+                    _emotes_cache["data"] = raw
+                    _emotes_cache["ts"] = time.monotonic() - age
+        except Exception:
+            pass
+
+    def _refresh_emotes_sync() -> dict[str, Any]:
+        data = fetch_third_party_emotes(cfg.twitch_channel)
+        now_ts = time.monotonic()
+        with _emotes_lock:
+            if data.get("emotes") or _emotes_cache.get("data") is None:
+                _emotes_cache["ts"] = now_ts
+                _emotes_cache["data"] = data
+            _emotes_cache["refreshing"] = False
+        if data.get("emotes"):
+            try:
+                tmp_path = _emotes_cache_path.with_suffix(".json.tmp")
+                tmp_path.write_text(json.dumps(data), encoding="utf-8")
+                os.replace(tmp_path, _emotes_cache_path)
+            except Exception:
+                pass
+        return data
+
+    def _trigger_emotes_refresh_async() -> None:
+        with _emotes_lock:
+            if _emotes_cache.get("refreshing"):
+                return
+            _emotes_cache["refreshing"] = True
+
+        def _bg() -> None:
+            try:
+                _refresh_emotes_sync()
+            except Exception:
+                with _emotes_lock:
+                    _emotes_cache["refreshing"] = False
+
+        threading.Thread(target=_bg, name="emotes-refresh", daemon=True).start()
+
+    _load_emotes_from_disk()
+    if store is None and not os.environ.get("PYTEST_CURRENT_TEST"):
+        with _emotes_lock:
+            need_warm = (
+                _emotes_cache.get("data") is None
+                or (time.monotonic() - float(_emotes_cache.get("ts", 0.0)))
+                >= _EMOTES_CACHE_TTL_SEC
+            )
+        if need_warm:
+            _trigger_emotes_refresh_async()
 
     @flask_app.get("/api/emotes")
     def api_emotes() -> Response:
         now_ts = time.monotonic()
-        cached = _emotes_cache.get("data")
-        if (
-            cached is not None
-            and (now_ts - float(_emotes_cache.get("ts", 0.0))) < _EMOTES_CACHE_TTL_SEC
-        ):
+        with _emotes_lock:
+            cached = _emotes_cache.get("data")
+            age = now_ts - float(_emotes_cache.get("ts", 0.0))
+
+        if cached is not None:
+            if age >= _EMOTES_CACHE_TTL_SEC:
+                _trigger_emotes_refresh_async()
             resp = jsonify(cached)
             resp.headers["Cache-Control"] = "public, max-age=900"
             return resp
 
-        data = fetch_third_party_emotes(cfg.twitch_channel)
-        _emotes_cache["ts"] = now_ts
-        _emotes_cache["data"] = data
+        data = _refresh_emotes_sync()
         resp = jsonify(data)
         resp.headers["Cache-Control"] = "public, max-age=900"
         return resp

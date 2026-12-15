@@ -1036,7 +1036,32 @@
     return out.join('');
   }
 
+  const EMOTES_STORAGE_KEY = 'vods_7tv_emotes_v2';
+  const EMOTES_STORAGE_TTL_MS = 30 * 60 * 1000;
+
+  function hydrateEmotesFromStorage() {
+    try {
+      const raw = window.localStorage.getItem(EMOTES_STORAGE_KEY);
+      if (!raw) return false;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed.emotes !== 'object') return false;
+      const entries = Object.entries(parsed.emotes);
+      if (!entries.length) return false;
+      entries.forEach(([name, url]) => {
+        if (name && url) thirdPartyEmotes.set(name, url);
+      });
+      const ts = Number(parsed.ts) || 0;
+      return (Date.now() - ts) < EMOTES_STORAGE_TTL_MS;
+    } catch (_) {
+      return false;
+    }
+  }
+
   async function loadThirdPartyEmotes() {
+    const isFresh = hydrateEmotesFromStorage();
+    if (isFresh && thirdPartyEmotes.size > 0) {
+      return;
+    }
     try {
       const resp = await fetch('/api/emotes', {
         headers: { Accept: 'application/json' },
@@ -1045,11 +1070,21 @@
       const data = await resp.json();
       const map = data && data.emotes;
       if (!map || typeof map !== 'object') return;
+      let changed = false;
       Object.entries(map).forEach(([name, url]) => {
-        if (name && url) thirdPartyEmotes.set(name, url);
+        if (name && url && thirdPartyEmotes.get(name) !== url) {
+          thirdPartyEmotes.set(name, url);
+          changed = true;
+        }
       });
+      try {
+        window.localStorage.setItem(
+          EMOTES_STORAGE_KEY,
+          JSON.stringify({ ts: Date.now(), emotes: map })
+        );
+      } catch (_) {}
       // Re-render current VOD chat window if already active so 7TV emotes appear immediately
-      if (!state.isWatchingLive && state.chatComments && state.chatMode !== 'off') {
+      if (changed && !state.isWatchingLive && state.chatComments && state.chatMode !== 'off') {
         state.chatLastIdx = -2;
         let t = state.chatPartStartSec;
         if (activeVideoEl) {
