@@ -4139,7 +4139,6 @@
   const vodDlProgSpeed = document.getElementById('vod-dl-progress-speed');
   const vodDlErr = document.getElementById('vod-dl-error');
   const vodDlCdnBtn = document.getElementById('vod-dl-cdn-btn');
-  const vodDlMp4Btn = document.getElementById('vod-dl-mp4-btn');
   const vodDlCancelBtn = document.getElementById('vod-dl-cancel-btn');
 
   let activeDlVod = null;
@@ -4207,15 +4206,6 @@
       }
     }
 
-    if (vodDlMp4Btn) {
-      let mp4Href = `/api/vods/${encodeURIComponent(activeDlVod.vod_id)}/download`;
-      if (activeDlMode === 'range' && rng.valid) {
-        mp4Href += `?start=${Math.floor(rng.start)}&end=${Math.ceil(rng.end)}`;
-      }
-      vodDlMp4Btn.href = mp4Href;
-      vodDlMp4Btn.style.pointerEvents = rng.valid ? '' : 'none';
-      vodDlMp4Btn.style.opacity = rng.valid ? '' : '0.45';
-    }
     if (vodDlCdnBtn && !activeDlAbort) {
       vodDlCdnBtn.disabled = !rng.valid;
     }
@@ -4307,7 +4297,7 @@
       if (vodDlErr) {
         vodDlErr.hidden = false;
         vodDlErr.textContent =
-          'Your browser does not support streaming multi-GB files directly to disk. Use Chrome/Edge for full-VOD Fast CDN Download, pick a shorter Custom Time Range (<25 min), or click "Server MP4 (.mp4)".';
+          'Your browser does not support streaming multi-GB files directly to disk. Use Chrome, Edge, or Brave for full-VOD downloads, or pick a shorter Custom Time Range (under ~25 min).';
       }
       return;
     }
@@ -4457,7 +4447,7 @@
       }
       if (!controller.signal.aborted && vodDlErr) {
         vodDlErr.hidden = false;
-        vodDlErr.textContent = `Download error: ${(err && err.message) || 'failed'}. You can retry or use Server MP4.`;
+        vodDlErr.textContent = `Download error: ${(err && err.message) || 'failed'}. Please try again.`;
       } else if (vodDlProgText) {
         vodDlProgText.textContent = 'Download cancelled.';
       }

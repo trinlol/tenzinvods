@@ -4137,11 +4137,6 @@ a.vod-yt-menu-item:hover {
   cursor: not-allowed;
 }
 
-.dl-mp4-link {
-  text-decoration: none;
-  height: 36px;
-}
-
 .dl-modal-hint {
   margin: 0.75rem 0 0;
   font-size: 0.74rem;
