@@ -105,33 +105,34 @@
       <div id="live-stream-card" class="live-info-card" hidden></div>
 
       <!-- Stream Title, Streamed Date Sub-header & Actions -->
-      <div id="vod-player-info" class="vod-info-card player-info">
-        <div class="live-card-left">
-          <a class="live-avatar-wrap vod-avatar-wrap" href="https://www.twitch.tv/{{ twitch_channel|lower }}" target="_blank" rel="noopener noreferrer" title="{{ twitch_channel }} on Twitch">
-            <img id="vod-card-avatar" class="live-avatar-img" src="{{ url_for('static', filename='favicon.png') }}" alt="{{ twitch_channel }}">
-            <span class="live-avatar-badge vod-avatar-badge">VOD</span>
-          </a>
-          <div class="live-identity">
-            <div class="live-channel-row">
-              <a class="live-channel-name" href="https://www.twitch.tv/{{ twitch_channel|lower }}" target="_blank" rel="noopener noreferrer">
-                <span>{{ twitch_channel }}</span>
-                <svg id="vod-partner-tick" class="live-partner-tick" viewBox="0 0 24 24" aria-label="Verified Partner" hidden><path fill="currentColor" d="M12 2l2.39 1.73 2.94-.31 1.19 2.71 2.71 1.19-.31 2.94L22 12l-1.73 2.39.31 2.94-2.71 1.19-1.19 2.71-2.94-.31L12 22l-2.39-1.73-2.94.31-1.19-2.71-2.71-1.19.31-2.94L2 12l1.73-2.39-.31-2.94 2.71-1.19 1.19-2.71 2.94.31L12 2zm-1.2 13.4l5.15-5.15-1.41-1.41-3.74 3.74-1.74-1.74-1.41 1.41 3.15 3.15z"/></svg>
-              </a>
-              <span id="deck-streamed-subheader" class="vod-date-pill">
-                Streamed <span id="deck-date">--</span>
-              </span>
-              <span id="monitor-reel-indicator" class="part-pill" hidden></span>
-            </div>
-            <h2 id="deck-title" class="live-stream-title player-title"></h2>
-            <div class="live-meta-chips player-submeta">
-              <span id="deck-game" class="live-game-pill live-game-pill--noart">--</span>
-              <div id="vod-deck-chapters" class="vod-deck-chapters" hidden></div>
+      <div id="vod-player-info" class="vod-info-card">
+        <div class="vod-card-top">
+          <div class="live-card-left">
+            <a class="live-avatar-wrap vod-avatar-wrap" href="https://www.twitch.tv/{{ twitch_channel|lower }}" target="_blank" rel="noopener noreferrer" title="{{ twitch_channel }} on Twitch">
+              <img id="vod-card-avatar" class="live-avatar-img" src="{{ url_for('static', filename='favicon.png') }}" alt="{{ twitch_channel }}">
+              <span class="live-avatar-badge vod-avatar-badge">VOD</span>
+            </a>
+            <div class="live-identity">
+              <div class="live-channel-row">
+                <a class="live-channel-name" href="https://www.twitch.tv/{{ twitch_channel|lower }}" target="_blank" rel="noopener noreferrer">
+                  <span>{{ twitch_channel }}</span>
+                  <svg id="vod-partner-tick" class="live-partner-tick" viewBox="0 0 24 24" aria-label="Verified Partner" hidden><path fill="currentColor" d="M12 2l2.39 1.73 2.94-.31 1.19 2.71 2.71 1.19-.31 2.94L22 12l-1.73 2.39.31 2.94-2.71 1.19-1.19 2.71-2.94-.31L12 22l-2.39-1.73-2.94.31-1.19-2.71-2.71-1.19.31-2.94L2 12l1.73-2.39-.31-2.94 2.71-1.19 1.19-2.71 2.94.31L12 2zm-1.2 13.4l5.15-5.15-1.41-1.41-3.74 3.74-1.74-1.74-1.41 1.41 3.15 3.15z"/></svg>
+                </a>
+                <span id="deck-streamed-subheader" class="vod-date-pill">
+                  <span>Streamed</span>
+                  <span id="deck-date">--</span>
+                </span>
+                <span id="monitor-reel-indicator" class="part-pill" hidden></span>
+              </div>
+              <h2 id="deck-title" class="live-stream-title player-title"></h2>
+              <div class="live-meta-chips player-submeta">
+                <span id="deck-game" class="live-game-pill live-game-pill--noart">--</span>
+                <div id="vod-deck-chapters" class="vod-deck-chapters" hidden></div>
+              </div>
             </div>
           </div>
-        </div>
 
-        <div class="live-card-right">
-          <div class="live-stats-row">
+          <div class="vod-card-telemetry">
             <span id="vod-source-pill" class="live-stat-pill vod-stat-pill--unmuted" hidden title="Unmuted source archive">
               <span class="vod-unmuted-dot" aria-hidden="true"></span>
               <span>Unmuted</span>
@@ -145,19 +146,21 @@
               <span id="vod-size-text"></span>
             </span>
           </div>
+        </div>
 
-          <div class="live-actions-row player-actions">
+        <div class="vod-card-footer">
+          <div class="vod-card-actions-left">
             <button type="button" id="chat-toggle-btn" class="btn-subtle is-active" hidden title="Toggle Stream Chat">
-              Chat: Side
+              Hide Chat
             </button>
-            <button type="button" id="copy-link-btn" class="btn-subtle" title="Copy direct link">
-              Copy Link
+            <button type="button" id="copy-link-btn" class="btn-subtle" title="Copy direct link to this VOD">
+              Share Link
             </button>
-            <button type="button" id="copy-timestamp-btn" class="btn-subtle" hidden title="Copy a link to this moment (C)">
-              Copy timestamp
+            <button type="button" id="copy-timestamp-btn" class="btn-subtle" hidden title="Copy a link to this exact timestamp (C)">
+              Share at Time
             </button>
-            <div id="deck-links" class="external-links"></div>
           </div>
+          <div id="deck-links" class="vod-card-actions-right"></div>
         </div>
       </div>
 

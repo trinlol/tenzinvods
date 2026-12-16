@@ -606,17 +606,17 @@
       }
     }
 
-    if (isMultiPart && activePart) {
+    const hasHls = Boolean(vod.hls_url);
+    const hasReadyYt = parts.some((p) => p.state === 'ready' && p.youtube_id);
+    const useHls = hasHls;
+
+    if (isMultiPart && activePart && !useHls) {
       el.monitorReelIndicator.hidden = false;
       el.monitorReelIndicator.textContent = `Part ${partIndex + 1} of ${parts.length}`;
     } else {
       el.monitorReelIndicator.hidden = true;
       el.monitorReelIndicator.textContent = '';
     }
-
-    const hasHls = Boolean(vod.hls_url);
-    const hasReadyYt = parts.some((p) => p.state === 'ready' && p.youtube_id);
-    const useHls = hasHls;
 
     renderMonitorViewport(vod, activePart, partIndex, isMultiPart, useHls, opts || {});
 
@@ -993,7 +993,7 @@
       if (el.chatToggleBtn) {
         el.chatToggleBtn.hidden = false;
         el.chatToggleBtn.classList.toggle('is-active', showLiveSide);
-        el.chatToggleBtn.textContent = showLiveSide ? 'Chat: On' : 'Chat: Off';
+        el.chatToggleBtn.textContent = showLiveSide ? 'Hide Chat' : 'Show Chat';
       }
       if (el.theaterStage) {
         el.theaterStage.classList.toggle('is-chat-hidden', !showLiveSide);
@@ -1013,7 +1013,7 @@
     if (el.chatToggleBtn) {
       el.chatToggleBtn.hidden = !hasChat;
       el.chatToggleBtn.classList.toggle('is-active', showSide);
-      el.chatToggleBtn.textContent = showSide ? 'Chat: On' : 'Chat: Off';
+      el.chatToggleBtn.textContent = showSide ? 'Hide Chat' : 'Show Chat';
     }
 
     if (el.theaterStage) {
@@ -2397,7 +2397,7 @@
         el.copyLinkBtn.textContent = 'Link Ready';
       }
       setTimeout(() => {
-        el.copyLinkBtn.textContent = 'Copy Link';
+        el.copyLinkBtn.textContent = 'Share Link';
       }, 1500);
     });
 
@@ -2406,7 +2406,7 @@
         const copied = await copyCurrentTimestampLink();
         el.copyTimestampBtn.textContent = copied ? 'Copied' : 'Link Ready';
         setTimeout(() => {
-          el.copyTimestampBtn.textContent = 'Copy timestamp';
+          el.copyTimestampBtn.textContent = 'Share at Time';
         }, 1500);
       });
     }
@@ -3440,8 +3440,8 @@
       }
     }
     const subheaderEl = document.getElementById('deck-streamed-subheader');
-    if (subheaderEl && !subheaderEl.textContent.startsWith('Streamed ')) {
-      subheaderEl.innerHTML = 'Streamed <span id="deck-date" class="mono-num">--</span>';
+    if (subheaderEl && !subheaderEl.textContent.trim().startsWith('Streamed')) {
+      subheaderEl.innerHTML = '<span>Streamed</span><span id="deck-date">--</span>';
       el.deckDate = document.getElementById('deck-date');
     }
     const submetaDot = document.querySelector('.player-submeta .meta-dot');
