@@ -1130,13 +1130,30 @@ def test_api_streamer_logs_syncs_across_workers_and_no_store(web_env, monkeypatc
         "count": 1,
         "messages": [{"id": "m0", "channel": "zoil", "text": "old fallback msg", "timestamp": "2026-12-01T10:00:00Z"}],
     }
-    monkeypatch.setattr(web_server, "fetch_streamer_chat_logs", lambda ch: older_partial)
-    # Age out the 10s cooldown via backdated disk mtime + fresh app instance
+    fetch_calls = {"n": 0}
+
+    def counting_fetch(ch):
+        fetch_calls["n"] += 1
+        return older_partial
+
+    monkeypatch.setattr(web_server, "fetch_streamer_chat_logs", counting_fetch)
+    # Age out the 10s cooldown via backdated disk mtime + fresh app instance (still under 60s TTL)
     st2 = cache_file.stat()
-    os.utime(cache_file, ns=(st2.st_atime_ns, st2.st_mtime_ns - 60_000_000_000))
+    os.utime(cache_file, ns=(st2.st_atime_ns, st2.st_mtime_ns - 20_000_000_000))
     worker_c = create_app(settings=settings, store=store).test_client()
-    rc = worker_c.get("/api/streamer-logs?refresh=1")
+
+    # Non-admin ?refresh=1 is ignored (cannot abuse Rustlog)
+    r_pub = worker_c.get("/api/streamer-logs?refresh=1")
+    assert r_pub.status_code == 200
+    assert fetch_calls["n"] == 0
+
+    # Admin ?refresh=1 runs synchronously and merges without losing newer messages
+    rc = worker_c.get(
+        "/api/streamer-logs?refresh=1",
+        headers={"Authorization": f"Bearer {settings.admin_token}"},
+    )
     assert rc.status_code == 200
+    assert fetch_calls["n"] == 1
     ids = [m["id"] for m in rc.get_json()["messages"]]
     assert ids[0] == "m2"
     assert "m0" in ids

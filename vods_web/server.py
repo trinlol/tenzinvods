@@ -518,7 +518,7 @@ def fetch_twitch_badges(channel: str) -> dict[str, Any]:
     }
 
 
-_STREAMER_LOGS_CACHE_TTL_SEC = 180.0
+_STREAMER_LOGS_CACHE_TTL_SEC = 60.0
 _DEFAULT_STREAMER_LOG_CHANNELS: tuple[str, ...] = (
     "tenzinniznet",
     "erobb221",
@@ -1812,6 +1812,8 @@ def create_app(
             _trigger_logs_refresh_async()
 
         def _logs_poller_loop() -> None:
+            # Stagger per-worker wakeups so only one gunicorn worker sweeps Rustlog per cycle
+            time.sleep((os.getpid() % 13) * 1.5)
             while True:
                 time.sleep(_STREAMER_LOGS_CACHE_TTL_SEC)
                 try:
@@ -1833,7 +1835,11 @@ def create_app(
         # Sync with disk so all gunicorn workers immediately serve refreshes written by any worker
         _load_logs_from_disk(only_if_newer=True)
         now_ts = time.monotonic()
-        force_refresh = (request.args.get("refresh") or "").strip() == "1"
+        wants_refresh = (request.args.get("refresh") or "").strip() == "1"
+        force_refresh = False
+        if wants_refresh:
+            authenticated, is_admin, _, _ = _resolve_admin_identity()
+            force_refresh = authenticated and is_admin
         with _logs_lock:
             cached = _logs_cache.get("data")
             age = now_ts - float(_logs_cache.get("ts", 0.0))

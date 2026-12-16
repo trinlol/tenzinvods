@@ -2849,6 +2849,8 @@
     const changed = state.isAdmin !== nextIsAdmin;
     state.isAdmin = nextIsAdmin;
     if (adminBadge) adminBadge.hidden = !nextIsAdmin;
+    const logsRefBtn = document.getElementById('streamer-logs-refresh');
+    if (logsRefBtn) logsRefBtn.hidden = !nextIsAdmin;
     if (changed) {
       renderCatalogViews();
       if (!state.isWatchingLive && state.activeVodId) {
@@ -2876,6 +2878,8 @@
       if (userPill) userPill.hidden = true;
       if (userName) userName.textContent = '';
       if (adminBadge) adminBadge.hidden = true;
+      const logsRefBtn = document.getElementById('streamer-logs-refresh');
+      if (logsRefBtn) logsRefBtn.hidden = true;
       if (state.isAdmin) {
         state.isAdmin = false;
         renderCatalogViews();
@@ -3704,6 +3708,8 @@
 
   let streamerLogsData = null;
   let streamerLogsLoading = false;
+  let streamerLogsFetchedAtMs = 0;
+  let streamerLogsAutoTimer = null;
   let pendingLogHighlightId = '';
   let pendingLogChannel = '';
 
@@ -3886,19 +3892,28 @@
 
   async function loadStreamerLogs(forceRefresh) {
     if (streamerLogsLoading || !logsListEl) return;
+    const doForce = Boolean(forceRefresh && state.isAdmin);
     streamerLogsLoading = true;
-    if (logsRefreshBtn) logsRefreshBtn.classList.add('is-spinning');
+    if (logsRefreshBtn && doForce) logsRefreshBtn.classList.add('is-spinning');
     if (!streamerLogsData) {
       logsListEl.innerHTML = '<div class="streamer-logs-empty">Loading recent messages...</div>';
     }
     try {
-      const url = forceRefresh ? '/api/streamer-logs?refresh=1' : '/api/streamer-logs';
+      const url = doForce ? '/api/streamer-logs?refresh=1' : '/api/streamer-logs';
+      const headers = { Accept: 'application/json' };
+      if (doForce) {
+        const auth = getTwitchAuth();
+        if (auth && auth.token) {
+          headers.Authorization = `Bearer ${auth.token}`;
+        }
+      }
       const resp = await fetch(url, {
-        headers: { Accept: 'application/json' },
+        headers,
         cache: 'no-store',
       });
       if (!resp.ok) throw new Error('HTTP ' + resp.status);
       streamerLogsData = await resp.json();
+      streamerLogsFetchedAtMs = Date.now();
       populateLogsChannelFilter();
       renderStreamerLogs();
     } catch (_) {
@@ -3917,14 +3932,26 @@
       logsDrawer.hidden = false;
       requestAnimationFrame(() => logsDrawer.classList.add('is-open'));
       logsTabBtn.setAttribute('aria-expanded', 'true');
-      if (!streamerLogsData) {
+      if (logsRefreshBtn) logsRefreshBtn.hidden = !state.isAdmin;
+      if (!streamerLogsData || (Date.now() - streamerLogsFetchedAtMs) >= 30000) {
         loadStreamerLogs(false);
       } else {
         renderStreamerLogs();
       }
+      if (!streamerLogsAutoTimer) {
+        streamerLogsAutoTimer = setInterval(() => {
+          if (logsDrawer && logsDrawer.classList.contains('is-open') && !document.hidden) {
+            loadStreamerLogs(false);
+          }
+        }, 60000);
+      }
     } else {
       logsDrawer.classList.remove('is-open');
       logsTabBtn.setAttribute('aria-expanded', 'false');
+      if (streamerLogsAutoTimer) {
+        clearInterval(streamerLogsAutoTimer);
+        streamerLogsAutoTimer = null;
+      }
       setTimeout(() => {
         if (!logsDrawer.classList.contains('is-open')) logsDrawer.hidden = true;
       }, 220);
