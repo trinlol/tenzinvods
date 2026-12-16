@@ -565,9 +565,6 @@
     el.deckGame.textContent = vod.game || 'Stream';
     el.deckDuration.textContent = formatTimecode(vod.duration_sec);
 
-    const vodSourcePill = document.getElementById('vod-source-pill');
-    if (vodSourcePill) vodSourcePill.hidden = !vod.hls_url;
-
     const vodSizePill = document.getElementById('vod-size-pill');
     const vodSizeText = document.getElementById('vod-size-text');
     if (vodSizePill && vodSizeText) {
@@ -2406,7 +2403,7 @@
         const copied = await copyCurrentTimestampLink();
         el.copyTimestampBtn.textContent = copied ? 'Copied' : 'Link Ready';
         setTimeout(() => {
-          el.copyTimestampBtn.textContent = 'Share at Time';
+          el.copyTimestampBtn.textContent = 'Copy Timestamp';
         }, 1500);
       });
     }
