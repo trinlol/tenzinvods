@@ -1264,7 +1264,7 @@
           const emoteId = encodeURIComponent(String(f[0] || ''));
           const alt = escapeHtml(String(f[1] || ''));
           bodyParts.push(
-            `<img class="chat-emote" src="https://static-cdn.jtvnw.net/emoticons/v2/${emoteId}/default/dark/1.0" alt="${alt}" title="${alt}" loading="lazy">`
+            `<img class="chat-emote" src="https://static-cdn.jtvnw.net/emoticons/v2/${emoteId}/default/dark/2.0" alt="${alt}" title="${alt}" loading="lazy">`
           );
         } else {
           bodyParts.push(renderTextWithThirdPartyEmotes(String(f)));
@@ -1293,7 +1293,7 @@
         return;
       }
       const startIdx = Math.max(0, idx - 59);
-      el.chatSidebarList.innerHTML = buildChatRowsHtml(comments, startIdx, idx, true);
+      el.chatSidebarList.innerHTML = buildChatRowsHtml(comments, startIdx, idx, false);
       el.chatSidebarList.scrollTop = el.chatSidebarList.scrollHeight;
       return;
     }
