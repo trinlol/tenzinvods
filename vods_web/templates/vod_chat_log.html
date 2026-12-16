@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Chat Log - {{ vod_title }} - {{ site_title }}</title>
+  <meta name="description" content="Full Twitch chat log for {{ vod_title }} on {{ site_title }}.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}">
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='favicon.png') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='archive.css') }}?v={{ asset_version or '1' }}">
+</head>
+<body
+  data-vod-id="{{ vod_id }}"
+  data-chat-offset="{{ chat_offset_sec or 0 }}"
+  data-vod-title="{{ vod_title }}"
+>
+  <header class="site-header" role="banner">
+    <div class="container header-inner">
+      <h1 class="site-title">
+        <a href="/">{{ site_title }}</a>
+      </h1>
+      <nav class="header-socials" aria-label="Social links">
+        <a class="social-link social-link--twitch" href="https://www.twitch.tv/tenzinniznet" target="_blank" rel="noopener noreferrer" title="Twitch">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4.265 3 3 6.236v13.223h4.502V21l2.531.85 2.392-2.391h3.658l4.923-4.924V3H4.265zm15.052 10.691-2.813 2.814h-4.502l-2.391 2.391v-2.391H5.813V4.688h13.504v9.003zm-2.812-5.767v4.923h-1.688V7.924h1.688zm-4.502 0v4.923h-1.688V7.924h1.688z"/></svg>
+          <span>Twitch</span>
+        </a>
+        <a class="social-link social-link--kick" href="https://kick.com/tenzin" target="_blank" rel="noopener noreferrer" title="Kick">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 3h5v6.5h2.2V7.2h2.2V5h5.6v5h-2.2v2.2h-2.2v1.6h2.2V16h2.2v5h-5.6v-2.2h-2.2v-2.3H9V21H4V3z"/></svg>
+          <span>Kick</span>
+        </a>
+        <a class="social-link social-link--youtube" href="https://www.youtube.com/@TenzinNiznet" target="_blank" rel="noopener noreferrer" title="VODs &amp; More! on YouTube">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z"/></svg>
+          <span>YouTube</span>
+        </a>
+        <a class="social-link social-link--tiktok" href="https://www.tiktok.com/@tenzinnizzy" target="_blank" rel="noopener noreferrer" title="TikTok">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-2.88 2.5 2.89 2.89 0 0 1-2.89-2.89 2.89 2.89 0 0 1 2.89-2.89c.28 0 .54.04.79.1v-3.5a6.37 6.37 0 0 0-.79-.05A6.34 6.34 0 0 0 3.15 15a6.34 6.34 0 0 0 6.34 6.34 6.34 6.34 0 0 0 6.34-6.34V8.7a8.16 8.16 0 0 0 4.76 1.52v-3.4a4.85 4.85 0 0 1-1-.13z"/></svg>
+          <span>TikTok</span>
+        </a>
+        <a class="social-link social-link--instagram" href="https://www.instagram.com/tenzinwastaken/" target="_blank" rel="noopener noreferrer" title="Instagram">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2.163c3.204 0 3.584.012 4.85.07 3.252.148 4.771 1.691 4.919 4.919.058 1.265.069 1.645.069 4.849 0 3.205-.012 3.584-.069 4.849-.149 3.225-1.664 4.771-4.919 4.919-1.266.058-1.644.07-4.85.07-3.204 0-3.584-.012-4.849-.07-3.26-.149-4.771-1.699-4.919-4.92-.058-1.265-.07-1.644-.07-4.849 0-3.204.013-3.583.07-4.849.149-3.227 1.664-4.771 4.919-4.919 1.266-.057 1.645-.069 4.849-.069zm0-2.163c-3.259 0-3.667.014-4.947.072-4.358.2-6.78 2.618-6.98 6.98-.059 1.281-.073 1.689-.073 4.948 0 3.259.014 3.668.072 4.948.2 4.358 2.618 6.78 6.98 6.98 1.281.058 1.689.072 4.948.072 3.259 0 3.668-.014 4.948-.072 4.354-.2 6.782-2.618 6.979-6.98.059-1.28.073-1.689.073-4.948 0-3.259-.014-3.667-.072-4.947-.196-4.354-2.617-6.78-6.979-6.98-1.281-.059-1.69-.073-4.949-.073zm0 5.838a6.162 6.162 0 1 0 0 12.324 6.162 6.162 0 0 0 0-12.324zM12 16a4 4 0 1 1 0-8 4 4 0 0 1 0 8zm6.406-11.845a1.44 1.44 0 1 0 0 2.881 1.44 1.44 0 0 0 0-2.881z"/></svg>
+          <span>Instagram</span>
+        </a>
+        <a class="social-link social-link--twitter" href="https://twitter.com/TenzinWasTaken" target="_blank" rel="noopener noreferrer" title="Twitter">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg>
+          <span>Twitter</span>
+        </a>
+        <a class="social-link social-link--discord" href="https://discord.gg/teJmBfW" target="_blank" rel="noopener noreferrer" title="Discord">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994.021-.041.001-.09-.041-.106a13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.028zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z"/></svg>
+          <span>Discord</span>
+        </a>
+      </nav>
+      <a class="btn-subtle" href="/vod/{{ vod_id }}">&larr; Back to VOD</a>
+    </div>
+  </header>
+
+  <main class="container main-shell">
+    <section class="vod-log-shell">
+      <div class="vod-log-head">
+        <div class="vod-log-head-main">
+          <h1 class="vod-log-title">{{ vod_title }}</h1>
+          <div class="vod-log-stats">
+            {% if vod_date %}<span>Streamed {{ vod_date }}</span><span>&middot;</span>{% endif %}
+            <span id="vod-log-total">Loading messages...</span>
+            <span id="vod-log-chatters"></span>
+          </div>
+        </div>
+        <div class="vod-log-head-actions">
+          <button type="button" id="vod-log-download-txt" class="btn-subtle" disabled>Download .txt</button>
+          <a class="btn-subtle" href="/vod/{{ vod_id }}">Watch VOD</a>
+        </div>
+      </div>
+
+      <div class="vod-log-controls">
+        <input type="search" id="vod-log-search" class="vod-log-input" placeholder="Search messages..." autocomplete="off">
+        <input type="search" id="vod-log-user" class="vod-log-input vod-log-input--user" placeholder="Filter by username..." autocomplete="off">
+        <input type="text" id="vod-log-jump" class="vod-log-input vod-log-input--time" placeholder="Jump HH:MM:SS" autocomplete="off">
+        <select id="vod-log-order" class="vod-log-select" aria-label="Sort order">
+          <option value="asc">Oldest first</option>
+          <option value="desc">Newest first</option>
+        </select>
+        <button type="button" id="vod-log-clear" class="btn-subtle" hidden>Clear filters</button>
+      </div>
+
+      <div id="vod-log-match-bar" class="vod-log-match-bar"></div>
+
+      <div id="vod-log-list" class="vod-log-list" aria-live="polite">
+        <div class="streamer-logs-empty">Loading full VOD chat log...</div>
+      </div>
+
+      <div id="vod-log-pager" class="vod-log-pager" hidden>
+        <button type="button" id="vod-log-load-more" class="btn-subtle">Load more messages</button>
+      </div>
+    </section>
+  </main>
+
+  <script>
+  (() => {
+    'use strict';
+
+    const vodId = document.body.dataset.vodId || '';
+    const chatOffset = Number(document.body.dataset.chatOffset) || 0;
+    const vodTitle = document.body.dataset.vodTitle || `vod_${vodId}`;
+
+    const totalEl = document.getElementById('vod-log-total');
+    const chattersEl = document.getElementById('vod-log-chatters');
+    const searchEl = document.getElementById('vod-log-search');
+    const userEl = document.getElementById('vod-log-user');
+    const jumpEl = document.getElementById('vod-log-jump');
+    const orderEl = document.getElementById('vod-log-order');
+    const clearBtn = document.getElementById('vod-log-clear');
+    const dlTxtBtn = document.getElementById('vod-log-download-txt');
+    const matchBar = document.getElementById('vod-log-match-bar');
+    const listEl = document.getElementById('vod-log-list');
+    const pagerEl = document.getElementById('vod-log-pager');
+    const loadMoreBtn = document.getElementById('vod-log-load-more');
+
+    const FALLBACK_COLORS = [
+      '#FF6B6B', '#4ECDC4', '#FFD93D', '#A78BFA', '#60A5FA',
+      '#34D399', '#F472B6', '#FB923C', '#38BDF8', '#C084FC',
+    ];
+    const thirdPartyEmotes = new Map();
+    const PAGE_SIZE = 300;
+
+    let allComments = [];
+    let filteredIndices = [];
+    let renderedCount = 0;
+    let highlightIdx = -1;
+
+    function escapeHtml(str) {
+      return String(str == null ? '' : str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function formatTimecode(sec) {
+      const s = Math.max(0, Math.floor(Number(sec) || 0));
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      const r = s % 60;
+      const pad = (n) => String(n).padStart(2, '0');
+      return h > 0 ? `${h}:${pad(m)}:${pad(r)}` : `${pad(m)}:${pad(r)}`;
+    }
+
+    function parseHms(raw) {
+      const clean = String(raw || '').trim();
+      if (!clean) return NaN;
+      if (/^\d+$/.test(clean)) return Number(clean);
+      const parts = clean.split(':').map(Number);
+      if (parts.some((n) => !Number.isFinite(n) || n < 0)) return NaN;
+      if (parts.length === 2) return parts[0] * 60 + parts[1];
+      if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+      return NaN;
+    }
+
+    function pickChatColor(name, rawColor) {
+      if (rawColor && /^#[0-9a-fA-F]{6}$/.test(rawColor)) {
+        const r = parseInt(rawColor.slice(1, 3), 16);
+        const g = parseInt(rawColor.slice(3, 5), 16);
+        const b = parseInt(rawColor.slice(5, 7), 16);
+        if (0.299 * r + 0.587 * g + 0.114 * b >= 75) return rawColor;
+      }
+      let hash = 0;
+      const str = String(name || '');
+      for (let i = 0; i < str.length; i += 1) {
+        hash = ((hash << 5) - hash + str.charCodeAt(i)) | 0;
+      }
+      return FALLBACK_COLORS[Math.abs(hash) % FALLBACK_COLORS.length];
+    }
+
+    function renderTextWithEmotes(text) {
+      const raw = String(text || '');
+      if (!raw || thirdPartyEmotes.size === 0) return escapeHtml(raw);
+      const tokens = raw.split(/(\s+)/);
+      const out = [];
+      for (let i = 0; i < tokens.length; i += 1) {
+        const tok = tokens[i];
+        if (!tok) continue;
+        const cleanTok = tok.replace(/[\u034f\u200b\u200c\u200d\ufeff\u{e0000}-\u{e007f}]/gu, '');
+        const url = thirdPartyEmotes.get(tok) || (cleanTok ? thirdPartyEmotes.get(cleanTok) : '');
+        if (url) {
+          const safe = escapeHtml(tok);
+          out.push(`<img class="chat-emote" src="${escapeHtml(url)}" alt="${safe}" title="${safe}" loading="lazy">`);
+        } else {
+          out.push(escapeHtml(tok));
+        }
+      }
+      return out.join('');
+    }
+
+    function commentPlainText(entry) {
+      const frags = Array.isArray(entry[3]) ? entry[3] : [];
+      return frags.map((f) => (Array.isArray(f) ? String(f[1] || '') : String(f))).join('');
+    }
+
+    function renderRowHtml(entry, origIdx) {
+      const displaySec = Math.max(0, Math.floor((Number(entry[0]) || 0) - chatOffset));
+      const tsStr = formatTimecode(displaySec);
+      const name = String(entry[1] || 'Anonymous');
+      const color = pickChatColor(name, entry[2]);
+      const frags = Array.isArray(entry[3]) ? entry[3] : [];
+      const bodyParts = [];
+      for (let j = 0; j < frags.length; j += 1) {
+        const f = frags[j];
+        if (Array.isArray(f)) {
+          const eid = encodeURIComponent(String(f[0] || ''));
+          const alt = escapeHtml(String(f[1] || ''));
+          bodyParts.push(`<img class="chat-emote" src="https://static-cdn.jtvnw.net/emoticons/v2/${eid}/default/dark/1.0" alt="${alt}" title="${alt}" loading="lazy">`);
+        } else {
+          bodyParts.push(renderTextWithEmotes(String(f)));
+        }
+      }
+      const isHi = origIdx === highlightIdx;
+      return `
+        <div class="vod-log-row${isHi ? ' is-highlighted' : ''}" data-msg-idx="${origIdx}">
+          <a class="vod-log-ts" href="/vod/${encodeURIComponent(vodId)}?t=${displaySec}" title="Jump to ${tsStr} in VOD">${tsStr}</a>
+          <button type="button" class="vod-log-user" data-filter-user="${escapeHtml(name)}" style="color:${color}" title="Filter messages by ${escapeHtml(name)}">${escapeHtml(name)}:</button>
+          <span class="vod-log-text">${bodyParts.join('')}</span>
+          <button type="button" class="vod-log-copy" data-copy-idx="${origIdx}" title="Copy direct link to this message">Link</button>
+        </div>
+      `;
+    }
+
+    function renderMore(reset) {
+      if (reset) {
+        renderedCount = 0;
+        listEl.innerHTML = '';
+      }
+      if (!filteredIndices.length) {
+        listEl.innerHTML = '<div class="streamer-logs-empty">No matching messages found.</div>';
+        pagerEl.hidden = true;
+        return;
+      }
+      const nextEnd = Math.min(filteredIndices.length, renderedCount + PAGE_SIZE);
+      const htmlChunks = [];
+      for (let i = renderedCount; i < nextEnd; i += 1) {
+        const idx = filteredIndices[i];
+        htmlChunks.push(renderRowHtml(allComments[idx], idx));
+      }
+      listEl.insertAdjacentHTML('beforeend', htmlChunks.join(''));
+      renderedCount = nextEnd;
+
+      const remaining = filteredIndices.length - renderedCount;
+      if (remaining > 0) {
+        pagerEl.hidden = false;
+        loadMoreBtn.textContent = `Load more (${remaining.toLocaleString()} remaining)`;
+      } else {
+        pagerEl.hidden = true;
+      }
+    }
+
+    function applyFilters() {
+      const q = (searchEl.value || '').trim().toLowerCase();
+      const u = (userEl.value || '').trim().replace(/^@/, '').toLowerCase();
+      const jumpSec = parseHms(jumpEl.value);
+      const desc = orderEl.value === 'desc';
+
+      clearBtn.hidden = !(q || u || Number.isFinite(jumpSec));
+
+      const matched = [];
+      for (let i = 0; i < allComments.length; i += 1) {
+        const entry = allComments[i];
+        if (u && !String(entry[1] || '').toLowerCase().includes(u)) continue;
+        if (Number.isFinite(jumpSec)) {
+          const dispSec = Math.max(0, (Number(entry[0]) || 0) - chatOffset);
+          if (dispSec < jumpSec) continue;
+        }
+        if (q && !commentPlainText(entry).toLowerCase().includes(q)) continue;
+        matched.push(i);
+      }
+      if (desc) matched.reverse();
+      filteredIndices = matched;
+
+      if (q || u || Number.isFinite(jumpSec)) {
+        matchBar.textContent = `Showing ${filteredIndices.length.toLocaleString()} of ${allComments.length.toLocaleString()} messages`;
+      } else {
+        matchBar.textContent = `All ${allComments.length.toLocaleString()} messages - click any timestamp to jump to that moment in the VOD, or click a username to filter.`;
+      }
+      renderMore(true);
+
+      if (highlightIdx >= 0) {
+        const pos = filteredIndices.indexOf(highlightIdx);
+        if (pos >= 0) {
+          while (renderedCount <= pos) renderMore(false);
+          const row = listEl.querySelector(`[data-msg-idx="${highlightIdx}"]`);
+          if (row) requestAnimationFrame(() => row.scrollIntoView({ behavior: 'smooth', block: 'center' }));
+        }
+      }
+    }
+
+    async function loadEmotes() {
+      try {
+        const cached = localStorage.getItem('vods_7tv_emotes_v2');
+        if (cached) {
+          const parsed = JSON.parse(cached);
+          if (parsed && parsed.emotes) {
+            Object.entries(parsed.emotes).forEach(([k, v]) => { if (k && v) thirdPartyEmotes.set(k, v); });
+          }
+        }
+        if (thirdPartyEmotes.size === 0) {
+          const r = await fetch('/api/emotes', { headers: { Accept: 'application/json' } });
+          if (r.ok) {
+            const d = await r.json();
+            Object.entries((d && d.emotes) || {}).forEach(([k, v]) => { if (k && v) thirdPartyEmotes.set(k, v); });
+          }
+        }
+      } catch (_) {}
+    }
+
+    async function init() {
+      await loadEmotes();
+      try {
+        const resp = await fetch(`/api/vods/${encodeURIComponent(vodId)}/chat`, { headers: { Accept: 'application/json' } });
+        if (!resp.ok) {
+          listEl.innerHTML = '<div class="streamer-logs-empty">No chat log archived for this VOD.</div>';
+          totalEl.textContent = '0 messages';
+          return;
+        }
+        const data = await resp.json();
+        allComments = Array.isArray(data.comments) ? data.comments : [];
+        const uniqueUsers = new Set(allComments.map((c) => String(c[1] || '').toLowerCase()).filter(Boolean));
+        totalEl.textContent = `${allComments.length.toLocaleString()} messages`;
+        chattersEl.textContent = `· ${uniqueUsers.size.toLocaleString()} chatters`;
+        dlTxtBtn.disabled = allComments.length === 0;
+
+        // Read URL query filters (?user=, ?q=, ?msg=)
+        const sp = new URLSearchParams(window.location.search);
+        if (sp.get('user')) userEl.value = sp.get('user');
+        if (sp.get('q')) searchEl.value = sp.get('q');
+        if (sp.get('t')) jumpEl.value = formatTimecode(Number(sp.get('t')) || 0);
+        if (sp.get('msg') !== null && sp.get('msg') !== '') {
+          const idxNum = parseInt(sp.get('msg'), 10);
+          if (Number.isFinite(idxNum) && idxNum >= 0 && idxNum < allComments.length) {
+            highlightIdx = idxNum;
+          }
+        }
+
+        applyFilters();
+      } catch (_) {
+        listEl.innerHTML = '<div class="streamer-logs-empty">Failed to load chat log.</div>';
+      }
+    }
+
+    let filterTimer = null;
+    function scheduleFilter() {
+      clearTimeout(filterTimer);
+      filterTimer = setTimeout(() => { highlightIdx = -1; applyFilters(); }, 180);
+    }
+
+    searchEl.addEventListener('input', scheduleFilter);
+    userEl.addEventListener('input', scheduleFilter);
+    jumpEl.addEventListener('input', scheduleFilter);
+    orderEl.addEventListener('change', () => applyFilters());
+    clearBtn.addEventListener('click', () => {
+      searchEl.value = '';
+      userEl.value = '';
+      jumpEl.value = '';
+      highlightIdx = -1;
+      applyFilters();
+    });
+    loadMoreBtn.addEventListener('click', () => renderMore(false));
+
+    listEl.addEventListener('click', async (ev) => {
+      const userBtn = ev.target && ev.target.closest ? ev.target.closest('[data-filter-user]') : null;
+      if (userBtn) {
+        userEl.value = userBtn.getAttribute('data-filter-user') || '';
+        highlightIdx = -1;
+        applyFilters();
+        return;
+      }
+      const copyBtn = ev.target && ev.target.closest ? ev.target.closest('[data-copy-idx]') : null;
+      if (copyBtn) {
+        const idx = copyBtn.getAttribute('data-copy-idx');
+        const u = new URL(window.location.href);
+        u.search = `?msg=${encodeURIComponent(idx)}`;
+        try {
+          await navigator.clipboard.writeText(u.toString());
+          copyBtn.textContent = 'Copied';
+          copyBtn.classList.add('is-copied');
+          setTimeout(() => {
+            copyBtn.textContent = 'Link';
+            copyBtn.classList.remove('is-copied');
+          }, 1400);
+        } catch (_) {}
+      }
+    });
+
+    dlTxtBtn.addEventListener('click', () => {
+      if (!filteredIndices.length) return;
+      const lines = filteredIndices.map((idx) => {
+        const e = allComments[idx];
+        const ts = formatTimecode(Math.max(0, Math.floor((Number(e[0]) || 0) - chatOffset)));
+        return `[${ts}] ${e[1] || 'Anonymous'}: ${commentPlainText(e)}`;
+      });
+      const blob = new Blob([lines.join('\n') + '\n'], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const safe = vodTitle.replace(/[^A-Za-z0-9 _.-]+/g, '').trim().slice(0, 60) || `vod_${vodId}`;
+      a.href = url;
+      a.download = `${safe}_chat.txt`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    });
+
+    init();
+  })();
+  </script>
+  <script src="{{ url_for('static', filename='seasonal.js') }}?v={{ asset_version or '1' }}" defer></script>
+</body>
+</html>

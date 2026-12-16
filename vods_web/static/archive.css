@@ -4312,3 +4312,227 @@ a.vod-yt-menu-item:hover {
     justify-content: flex-start;
   }
 }
+
+/* Clickable "X msgs" link in VOD chat sidebar header + Full VOD Chat Log page */
+.chat-sidebar-meta-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.22rem;
+  padding: 0.14rem 0.45rem;
+  border-radius: 5px;
+  border: 1px solid rgba(169, 112, 255, 0.28);
+  background: rgba(145, 70, 255, 0.12);
+  color: #d6bcfa;
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.chat-sidebar-meta-link:hover {
+  background: rgba(145, 70, 255, 0.26);
+  border-color: rgba(169, 112, 255, 0.58);
+  color: #ffffff;
+}
+
+.vod-log-shell {
+  max-width: 980px;
+  margin: 0.5rem auto 2.5rem;
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.28);
+  overflow: hidden;
+}
+
+.vod-log-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1.15rem 1.3rem;
+  border-bottom: 1px solid var(--border-subtle);
+  background: rgba(0, 0, 0, 0.16);
+}
+
+.vod-log-title {
+  margin: 0;
+  font-size: 1.18rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  line-height: 1.35;
+}
+
+.vod-log-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  margin-top: 0.35rem;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.vod-log-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-shrink: 0;
+}
+
+.vod-log-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.75rem 1.3rem;
+  border-bottom: 1px solid var(--border-subtle);
+  background: rgba(0, 0, 0, 0.08);
+}
+
+.vod-log-input,
+.vod-log-select {
+  height: 34px;
+  padding: 0 0.7rem;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: #141518;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.82rem;
+}
+
+.vod-log-input {
+  flex: 1 1 200px;
+}
+
+.vod-log-input--user {
+  flex: 0 1 180px;
+}
+
+.vod-log-input--time {
+  flex: 0 0 132px;
+  font-family: var(--font-mono);
+}
+
+.vod-log-input:focus,
+.vod-log-select:focus {
+  outline: none;
+  border-color: #9146ff;
+}
+
+.vod-log-match-bar {
+  padding: 0.48rem 1.3rem;
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.vod-log-list {
+  display: flex;
+  flex-direction: column;
+  padding: 0.45rem 0.7rem;
+  min-height: 260px;
+}
+
+.vod-log-row {
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+  padding: 0.32rem 0.6rem;
+  border-radius: 5px;
+  font-size: 0.86rem;
+  line-height: 1.48;
+  transition: background-color 0.12s ease;
+}
+
+.vod-log-row:hover {
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.vod-log-row.is-highlighted {
+  background: rgba(145, 70, 255, 0.16);
+  outline: 1px solid rgba(169, 112, 255, 0.55);
+}
+
+.vod-log-ts {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  text-decoration: none;
+}
+
+.vod-log-ts:hover {
+  color: #d6bcfa;
+  text-decoration: underline;
+}
+
+.vod-log-user {
+  flex-shrink: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.vod-log-user:hover {
+  text-decoration: underline;
+}
+
+.vod-log-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text-primary);
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.vod-log-copy {
+  flex-shrink: 0;
+  padding: 0.08rem 0.38rem;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 0.7rem;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.vod-log-row:hover .vod-log-copy,
+.vod-log-copy:focus-visible,
+.vod-log-copy.is-copied {
+  opacity: 1;
+}
+
+.vod-log-copy:hover {
+  color: #ffffff;
+  border-color: var(--border-subtle);
+}
+
+.vod-log-copy.is-copied {
+  color: #86efac;
+  border-color: rgba(74, 222, 128, 0.4);
+}
+
+.vod-log-pager {
+  display: flex;
+  justify-content: center;
+  padding: 0.9rem 1rem 1.2rem;
+  border-top: 1px solid var(--border-subtle);
+}
+
+@media (max-width: 720px) {
+  .vod-log-head {
+    flex-direction: column;
+  }
+  .vod-log-copy {
+    opacity: 0.75;
+  }
+}

@@ -1018,7 +1018,12 @@
       el.chatSidebar.hidden = !showSide;
     }
     if (el.chatSidebarMeta && hasChat) {
-      el.chatSidebarMeta.textContent = `${state.chatComments.length.toLocaleString()} msgs`;
+      const countText = `${state.chatComments.length.toLocaleString()} msgs`;
+      if (state.activeVodId) {
+        el.chatSidebarMeta.innerHTML = `<a class="chat-sidebar-meta-link" href="/vod/${encodeURIComponent(state.activeVodId)}/chat" target="_blank" rel="noopener noreferrer" title="Open full searchable chat log for this VOD">${countText} &nearr;</a>`;
+      } else {
+        el.chatSidebarMeta.textContent = countText;
+      }
     }
   }
 

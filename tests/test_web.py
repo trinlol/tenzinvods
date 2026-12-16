@@ -393,6 +393,21 @@ def test_chat_endpoint_serves_gzip_and_blocks_invalid_id(tmp_path):
     assert client.get("/api/vods/..%2Fsecret/chat").status_code == 404
     assert client.get("/api/vods/not-a-number/chat").status_code == 404
 
+    # Full VOD chat log HTML viewer page renders for existing VOD and 404s for missing/invalid
+    store.upsert_vod(
+        vod_id="2956922207",
+        title="Test Chat Log Stream",
+        game="Just Chatting",
+        duration_sec=3600,
+        uploaded_at="2026-12-15T00:00:00Z",
+        twitch_url="https://www.twitch.tv/videos/2956922207",
+    )
+    r_log_page = client.get("/vod/2956922207/chat")
+    assert r_log_page.status_code == 200
+    assert b"Test Chat Log Stream" in r_log_page.data
+    assert client.get("/vod/9999999999/chat").status_code == 404
+    assert client.get("/vod/not-a-number/chat").status_code == 404
+
 
 def test_legal_pages_render(tmp_path):
     from vods_common import CatalogStore, Settings

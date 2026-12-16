@@ -1040,6 +1040,33 @@ def create_app(
             asset_version=_asset_version(),
         )
 
+    @flask_app.get("/vod/<vod_id>/chat")
+    def vod_chat_log_page(vod_id: str) -> tuple[Response, int] | str:
+        if not _SAFE_VOD_ID_RE.match(vod_id):
+            return jsonify({"ok": False, "error": "invalid_vod_id"}), 404
+        vod = catalog_store.get_vod(vod_id, include_internal=False)
+        if vod is None:
+            return jsonify({"ok": False, "error": "vod_not_found"}), 404
+        raw_date = str(vod.get("uploaded_at") or "").strip()
+        vod_date = ""
+        if raw_date:
+            try:
+                dt = datetime.fromisoformat(raw_date.replace("Z", "+00:00"))
+                vod_date = dt.strftime("%d/%m/%Y")
+            except ValueError:
+                vod_date = raw_date[:10]
+        return render_template(
+            "vod_chat_log.html",
+            site_title=cfg.site_title,
+            site_domain=cfg.site_domain,
+            twitch_channel=cfg.twitch_channel,
+            vod_id=vod_id,
+            vod_title=str(vod.get("title") or f"Stream {vod_id}"),
+            vod_date=vod_date,
+            chat_offset_sec=float(vod.get("chat_offset_sec") or 0.0),
+            asset_version=_asset_version(),
+        )
+
     @flask_app.get("/auth/twitch/callback")
     def twitch_auth_callback() -> Response:
         expected_cid = (os.environ.get("TWITCH_CLIENT_ID") or "").strip()
