@@ -2676,7 +2676,7 @@ a.vod-yt-menu-item:hover {
 
 .vod-card-resume-fill {
   height: 100%;
-  background: #eb0400;
+  background: #9146ff;
 }
 
 .vod-card-resume-pill {
@@ -2707,30 +2707,29 @@ a.vod-yt-menu-item:hover {
   left: 50%;
   transform: translate(-50%, -50%);
   z-index: 5;
-  width: 62px;
-  height: 62px;
-  border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, 0.3);
-  background: rgba(15, 17, 21, 0.78);
-  backdrop-filter: blur(6px);
+  width: 64px;
+  height: 64px;
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: #ffffff;
   display: grid;
   place-items: center;
   cursor: pointer;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
-  transition: transform 0.14s ease, background-color 0.14s ease;
+  filter: drop-shadow(0 4px 16px rgba(0, 0, 0, 0.72));
+  transition: transform 0.14s ease, color 0.14s ease, opacity 0.14s ease;
 }
 
 .cinema-big-play:hover {
-  transform: translate(-50%, -50%) scale(1.06);
-  background: rgba(235, 4, 0, 0.92);
-  border-color: rgba(255, 255, 255, 0.6);
+  transform: translate(-50%, -50%) scale(1.1);
+  background: transparent;
+  color: #ffffff;
 }
 
 .cinema-big-play svg {
-  width: 28px;
-  height: 28px;
-  margin-left: 2px;
+  width: 44px;
+  height: 44px;
+  margin-left: 3px;
 }
 
 .cinema-controls {
@@ -2813,7 +2812,7 @@ a.vod-yt-menu-item:hover {
   bottom: 0;
   width: 0%;
   border-radius: 999px;
-  background: #eb0400;
+  background: #9146ff;
   pointer-events: none;
 }
 
