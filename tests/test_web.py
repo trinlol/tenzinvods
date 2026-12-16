@@ -396,6 +396,7 @@ def test_chat_endpoint_serves_gzip_and_blocks_invalid_id(tmp_path):
     # Full VOD chat log HTML viewer page renders for existing VOD and 404s for missing/invalid
     store.upsert_vod(
         vod_id="2956922207",
+        channel="TenzinNiznet",
         title="Test Chat Log Stream",
         game="Just Chatting",
         duration_sec=3600,
