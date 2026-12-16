@@ -2194,8 +2194,6 @@
         topBadge = '<span class="vod-badge vod-badge--playing">Playing</span>';
       } else if (avail.kind !== 'ready') {
         topBadge = `<span class="vod-badge vod-badge--pending">${escapeHtml(avail.label)}</span>`;
-      } else if (isMulti) {
-        topBadge = `<span class="vod-badge">${parts.length} parts</span>`;
       }
 
 
