@@ -376,7 +376,7 @@
     async function init() {
       await Promise.all([loadEmotes(), loadBadges()]);
       try {
-        const resp = await fetch(`/api/vods/${encodeURIComponent(vodId)}/chat`, { headers: { Accept: 'application/json' } });
+        const resp = await fetch(`/api/vods/${encodeURIComponent(vodId)}/chat?v=2`, { headers: { Accept: 'application/json' } });
         if (!resp.ok) {
           listEl.innerHTML = '<div class="streamer-logs-empty">No chat log archived for this VOD.</div>';
           totalEl.textContent = '0 messages';

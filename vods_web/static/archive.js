@@ -1319,7 +1319,7 @@
       return chatCache.get(key);
     }
     try {
-      const resp = await fetch(`/api/vods/${encodeURIComponent(key)}/chat`, {
+      const resp = await fetch(`/api/vods/${encodeURIComponent(key)}/chat?v=2`, {
         headers: { Accept: 'application/json' },
       });
       if (!resp.ok) {

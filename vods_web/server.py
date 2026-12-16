@@ -2096,6 +2096,13 @@ def create_app(
         raw_path = chats_dir / f"{vod_id}.json"
 
         if gz_path.is_file():
+            st = gz_path.stat()
+            etag = f'W/"{st.st_mtime_ns}-{st.st_size}"'
+            if request.headers.get("If-None-Match") == etag:
+                resp = Response(status=304)
+                resp.headers["ETag"] = etag
+                resp.headers["Cache-Control"] = "public, max-age=300"
+                return resp
             accept_enc = (request.headers.get("Accept-Encoding") or "").lower()
             raw_bytes = gz_path.read_bytes()
             if "gzip" in accept_enc:
@@ -2103,13 +2110,17 @@ def create_app(
                 resp.headers["Content-Encoding"] = "gzip"
             else:
                 resp = Response(gzip.decompress(raw_bytes), mimetype="application/json")
-            resp.headers["Cache-Control"] = "public, max-age=86400"
+            resp.headers["ETag"] = etag
+            resp.headers["Cache-Control"] = "public, max-age=300"
             resp.headers["Vary"] = "Accept-Encoding"
             return resp
 
         if raw_path.is_file():
+            st = raw_path.stat()
+            etag = f'W/"{st.st_mtime_ns}-{st.st_size}"'
             resp = Response(raw_path.read_bytes(), mimetype="application/json")
-            resp.headers["Cache-Control"] = "public, max-age=86400"
+            resp.headers["ETag"] = etag
+            resp.headers["Cache-Control"] = "public, max-age=300"
             return resp
 
         resp = jsonify({"ok": False, "error": "chat_not_found"})
