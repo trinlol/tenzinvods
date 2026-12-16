@@ -12,7 +12,14 @@
   <link rel="apple-touch-icon" href="{{ url_for('static', filename='favicon.png') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='archive.css') }}?v={{ asset_version or '1' }}">
 </head>
-<body data-twitch-client-id="{{ twitch_client_id or '' }}">
+<body
+  data-twitch-client-id="{{ twitch_client_id or '' }}"
+  data-view-path="{{ view_path or '/faq' }}"
+  data-edit-path="{{ edit_path or '/faq/edit' }}"
+  data-api-get="{{ api_get_path or '/api/faq' }}"
+  data-api-save="{{ api_save_path or '/api/admin/faq' }}"
+  data-page-label="{{ page_short_name or 'FAQ' }}"
+>
   <header class="site-header" role="banner">
     <div class="container header-inner">
       <h1 class="site-title">
@@ -53,66 +60,22 @@
   </header>
 
   <main class="container main-shell">
-    <article class="legal-card{% if doc_type == 'faq_edit' %} legal-card--wide{% endif %}">
+    <article class="legal-card{% if is_edit_mode %} legal-card--wide{% endif %}">
       <div class="legal-head-row">
         <div>
           <h1 class="legal-title">{{ page_title }}</h1>
           <p class="legal-updated" id="legal-updated-label">
-            Updated {% if doc_type in ('faq', 'faq_edit') %}{{ faq_updated_at or 'December 15, 2026' }}{% else %}December 13, 2026{% endif %}
+            Updated {{ page_updated_at or 'December 15, 2026' }}
           </p>
         </div>
-        {% if doc_type == 'faq' %}
-        <a id="faq-edit-link" class="btn-subtle faq-edit-trigger" href="/faq/edit" hidden>Edit FAQ</a>
-        {% elif doc_type == 'faq_edit' %}
-        <a class="btn-subtle faq-edit-trigger" href="/faq">View FAQ</a>
+        {% if is_edit_mode %}
+        <a class="btn-subtle faq-edit-trigger" href="{{ view_path }}">{{ view_label }}</a>
+        {% else %}
+        <a id="faq-edit-link" class="btn-subtle faq-edit-trigger" href="{{ edit_path }}" hidden>{{ edit_label }}</a>
         {% endif %}
       </div>
 
-      {% if doc_type == 'privacy' %}
-      <p>
-        <strong>{{ site_title }}</strong> (<code>{{ site_domain }}</code>) is a read-only archive of past Twitch streams for <strong>{{ twitch_channel }}</strong>.
-      </p>
-
-      <h2>Information We Collect</h2>
-      <p>
-        Watching archived VODs and reading chat requires no account or login. We do not use advertising trackers or analytics cookies, and we do not collect, store, or sell personal data on our servers.
-      </p>
-
-      <h2>Optional Twitch Login for Live Chat</h2>
-      <p>
-        If you choose to click <strong>Log in with Twitch to chat</strong>, you authorize Twitch OAuth (<code>chat:read</code> and <code>chat:edit</code> scopes) so your browser can send messages directly to Twitch's live chat server. Your Twitch username and OAuth access token are stored solely in your own browser's <code>localStorage</code> and are never sent to or stored on <code>{{ site_domain }}</code> servers. You can sign out and clear this token at any time using the sign-out button in the chat panel. Use of Twitch login is also governed by <a href="https://www.twitch.tv/p/legal/privacy-notice/" target="_blank" rel="noopener noreferrer">Twitch's Privacy Notice</a>.
-      </p>
-
-      <h2>Embedded Services</h2>
-      <ul>
-        <li>
-          <strong>YouTube:</strong> Videos play via YouTube's privacy-enhanced embed player (<code>youtube-nocookie.com</code>), governed by Google's <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">Privacy Policy</a> and the <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer">YouTube Terms of Service</a>.
-        </li>
-        <li>
-          <strong>Twitch CDN:</strong> Chat replays load emote images from <code>static-cdn.jtvnw.net</code>.
-        </li>
-        <li>
-          <strong>Cloudflare:</strong> Traffic is routed through Cloudflare for HTTPS and security protection.
-        </li>
-      </ul>
-
-      <h2>YouTube API Services</h2>
-      <p>
-        YouTube API Services are used solely by the site's automated backend to upload archived streams. Visitors never sign in with Google on this site.
-      </p>
-
-      <h2>Contact</h2>
-      <p>
-        For privacy or takedown requests, contact <a href="mailto:tenzinniznetclips@gmail.com">tenzinniznetclips@gmail.com</a>.
-      </p>
-
-      {% elif doc_type == 'faq' %}
-      {% for item in faq_items %}
-      <h2>{{ item.question }}</h2>
-      <p>{{ item.answer_html }}</p>
-      {% endfor %}
-
-      {% elif doc_type == 'faq_edit' %}
+      {% if is_edit_mode %}
       <div id="faq-auth-gate" class="faq-auth-gate">
         <p id="faq-auth-msg">Checking Twitch login...</p>
         <div class="faq-auth-actions">
@@ -120,7 +83,7 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4.265 3 3 6.236v13.223h4.502V21l2.531.85 2.392-2.391h3.658l4.923-4.924V3H4.265zm15.052 10.691-2.813 2.814h-4.502l-2.391 2.391v-2.391H5.813V4.688h13.504v9.003zm-2.812-5.767v4.923h-1.688V7.924h1.688zm-4.502 0v4.923h-1.688V7.924h1.688z"/></svg>
             <span>Log in with Twitch</span>
           </button>
-          <a class="btn-subtle" href="/faq">Back to FAQ</a>
+          <a class="btn-subtle" href="{{ view_path }}">Back to {{ page_short_name }}</a>
         </div>
       </div>
 
@@ -145,36 +108,11 @@
           <div id="faq-preview-body" class="faq-preview-body"></div>
         </section>
       </div>
-
       {% else %}
-      <p>
-        By using <strong>{{ site_title }}</strong> (<code>{{ site_domain }}</code>), you agree to these terms.
-      </p>
-
-      <h2>Purpose</h2>
-      <p>
-        This site provides a non-commercial archive of past Twitch streams and chat replays for <strong>{{ twitch_channel }}</strong>.
-      </p>
-
-      <h2>Video Hosting</h2>
-      <p>
-        Videos are hosted on YouTube. Watching embedded videos is also subject to the <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer">YouTube Terms of Service</a>.
-      </p>
-
-      <h2>Live Chat</h2>
-      <p>
-        Messages sent using the optional Twitch login are transmitted directly to Twitch chat and are subject to <a href="https://www.twitch.tv/p/legal/terms-of-service/" target="_blank" rel="noopener noreferrer">Twitch's Terms of Service</a>, Community Guidelines, and channel moderation rules.
-      </p>
-
-      <h2>Content &amp; Copyright</h2>
-      <p>
-        Streams belong to <strong>{{ twitch_channel }}</strong> and respective rights holders. Copyright inquiries can be submitted through YouTube or directly to the channel team.
-      </p>
-
-      <h2>Disclaimer</h2>
-      <p>
-        This archive is provided "as is" without warranties regarding availability or uptime.
-      </p>
+      {% for item in page_items %}
+      <h2>{{ item.question }}</h2>
+      <p>{{ item.answer_html }}</p>
+      {% endfor %}
       {% endif %}
 
       <nav class="legal-nav" aria-label="Legal links">
@@ -193,7 +131,7 @@
     </article>
   </main>
 
-  {% if doc_type == 'faq' %}
+  {% if not is_edit_mode %}
   <script>
   (async function () {
     const editLink = document.getElementById('faq-edit-link');
@@ -215,7 +153,7 @@
     } catch (_) {}
   })();
   </script>
-  {% elif doc_type == 'faq_edit' %}
+  {% else %}
   <script>
   (function () {
     const gate = document.getElementById('faq-auth-gate');
@@ -231,6 +169,11 @@
     const previewEl = document.getElementById('faq-preview-body');
     const updatedEl = document.getElementById('legal-updated-label');
     const clientId = (document.body.dataset.twitchClientId || '').trim();
+    const viewPath = (document.body.dataset.viewPath || '/faq').trim();
+    const editPath = (document.body.dataset.editPath || '/faq/edit').trim();
+    const apiGetPath = (document.body.dataset.apiGet || '/api/faq').trim();
+    const apiSavePath = (document.body.dataset.apiSave || '/api/admin/faq').trim();
+    const pageLabel = (document.body.dataset.pageLabel || 'FAQ').trim();
 
     let items = [];
     let activeToken = '';
@@ -356,9 +299,9 @@
       renderPreview();
     }
 
-    async function loadFaq() {
-      const resp = await fetch('/api/faq', { headers: { Accept: 'application/json' }, cache: 'no-store' });
-      if (!resp.ok) throw new Error('Failed to load FAQ');
+    async function loadPageItems() {
+      const resp = await fetch(apiGetPath, { headers: { Accept: 'application/json' }, cache: 'no-store' });
+      if (!resp.ok) throw new Error('Failed to load ' + pageLabel);
       const data = await resp.json();
       items = Array.isArray(data.items) ? data.items.map((x) => ({ question: x.question || '', answer: x.answer || '' })) : [];
       if (data.updated_at && updatedEl) {
@@ -372,7 +315,7 @@
       if (!auth || !auth.token) {
         gate.hidden = false;
         shell.hidden = true;
-        authMsg.textContent = 'Log in with your Twitch account to edit the FAQ.';
+        authMsg.textContent = `Log in with your Twitch account to edit ${pageLabel}.`;
         if (loginBtn && clientId) loginBtn.hidden = false;
         return;
       }
@@ -385,14 +328,14 @@
         if (!data || !data.authenticated) {
           gate.hidden = false;
           shell.hidden = true;
-          authMsg.textContent = 'Your Twitch session expired. Log in again to edit the FAQ.';
+          authMsg.textContent = `Your Twitch session expired. Log in again to edit ${pageLabel}.`;
           if (loginBtn && clientId) loginBtn.hidden = false;
           return;
         }
         if (!data.can_edit_faq) {
           gate.hidden = false;
           shell.hidden = true;
-          authMsg.textContent = `Signed in as ${data.login}. This account does not have permission to edit the FAQ.`;
+          authMsg.textContent = `Signed in as ${data.login}. This account does not have permission to edit ${pageLabel}.`;
           if (loginBtn) loginBtn.hidden = true;
           return;
         }
@@ -400,7 +343,7 @@
         gate.hidden = true;
         shell.hidden = false;
         if (userLabel) userLabel.textContent = data.login;
-        await loadFaq();
+        await loadPageItems();
       } catch (err) {
         gate.hidden = false;
         shell.hidden = true;
@@ -415,7 +358,7 @@
         const stateVal = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
         try {
           sessionStorage.setItem('twitch_oauth_state', stateVal);
-          sessionStorage.setItem('twitch_oauth_return', '/faq/edit');
+          sessionStorage.setItem('twitch_oauth_return', editPath);
         } catch (_) {}
         const redirectUri = encodeURIComponent(window.location.origin + '/auth/twitch/callback');
         const url =
@@ -445,7 +388,7 @@
       saveBtn.disabled = true;
       setStatus('Saving...');
       try {
-        const resp = await fetch('/api/admin/faq', {
+        const resp = await fetch(apiSavePath, {
           method: 'PUT',
           headers: {
             'Content-Type': 'application/json',
@@ -456,7 +399,7 @@
         });
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok || !data.ok) {
-          setStatus(data.message || data.error || 'Failed to save FAQ.', 'error');
+          setStatus(data.message || data.error || `Failed to save ${pageLabel}.`, 'error');
           return;
         }
         items = data.items || cleaned;
@@ -464,7 +407,7 @@
           updatedEl.textContent = 'Updated ' + data.updated_at;
         }
         renderEditor();
-        setStatus('Saved! Changes are live on /faq.', 'ok');
+        setStatus(`Saved! Changes are live on ${viewPath}.`, 'ok');
       } catch (_) {
         setStatus('Network error while saving.', 'error');
       } finally {
@@ -473,11 +416,11 @@
     });
 
     resetBtn.addEventListener('click', async () => {
-      if (!window.confirm('Reset the FAQ back to the default sections?')) return;
+      if (!window.confirm(`Reset ${pageLabel} back to the default sections?`)) return;
       resetBtn.disabled = true;
       setStatus('Resetting...');
       try {
-        const resp = await fetch('/api/admin/faq', {
+        const resp = await fetch(apiSavePath, {
           method: 'PUT',
           headers: {
             'Content-Type': 'application/json',
@@ -488,7 +431,7 @@
         });
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok || !data.ok) {
-          setStatus(data.message || data.error || 'Failed to reset FAQ.', 'error');
+          setStatus(data.message || data.error || `Failed to reset ${pageLabel}.`, 'error');
           return;
         }
         items = data.items || [];
@@ -496,7 +439,7 @@
           updatedEl.textContent = 'Updated ' + data.updated_at;
         }
         renderEditor();
-        setStatus('Reset to default FAQ.', 'ok');
+        setStatus(`Reset to default ${pageLabel}.`, 'ok');
       } catch (_) {
         setStatus('Network error while resetting.', 'error');
       } finally {

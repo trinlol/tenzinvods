@@ -42,6 +42,9 @@ _ALLOWED_PRIVACY_STATUSES = frozenset({"unlisted", "public", "private"})
 
 _FAQ_KV_KEY = "site_faq_json"
 _FAQ_DEFAULT_UPDATED_AT = "December 15, 2026"
+_LEGAL_DEFAULT_UPDATED_AT = "December 13, 2026"
+_PRIVACY_KV_KEY = "site_privacy_json"
+_TERMS_KV_KEY = "site_terms_json"
 _DEFAULT_FAQ_ITEMS: tuple[dict[str, str], ...] = (
     {
         "question": "How long is each VOD stored for?",
@@ -1150,7 +1153,12 @@ def create_app(
   (async function () {{
     const statusEl = document.getElementById('status');
     const expectedClientId = {expected_cid_json};
-    const safeReturn = (raw) => (raw === '/faq/edit' || raw === '/faq') ? raw : '/';
+    const allowedReturns = new Set([
+      '/faq', '/faq/edit',
+      '/privacy-policy', '/privacy-policy/edit',
+      '/terms-of-service', '/terms-of-service/edit'
+    ]);
+    const safeReturn = (raw) => allowedReturns.has(raw) ? raw : '/';
     const returnTo = safeReturn(sessionStorage.getItem('twitch_oauth_return') || '/');
     sessionStorage.removeItem('twitch_oauth_return');
     try {{
@@ -1198,46 +1206,133 @@ def create_app(
         )
         return resp
 
-    @flask_app.get("/privacy-policy")
-    def privacy_policy() -> str:
-        return render_template(
-            "legal.html",
-            site_title=cfg.site_title,
-            site_domain=cfg.site_domain,
-            twitch_channel=cfg.twitch_channel,
-            page_title="Privacy Policy",
-            doc_code="PRIVACY",
-            doc_type="privacy",
-            asset_version=_asset_version(),
-        )
+    def _default_privacy_items() -> list[dict[str, str]]:
+        return [
+            {
+                "question": "Overview",
+                "answer": f"{cfg.site_title} ({cfg.site_domain}) is a read-only archive of past Twitch streams for {cfg.twitch_channel}.",
+            },
+            {
+                "question": "Information We Collect",
+                "answer": "Watching archived VODs and reading chat requires no account or login. We do not use advertising trackers or analytics cookies, and we do not collect, store, or sell personal data on our servers.",
+            },
+            {
+                "question": "Optional Twitch Login",
+                "answer": (
+                    f"If you choose to log in with Twitch, your Twitch username and OAuth access token are stored solely in your own browser's localStorage and are never stored on {cfg.site_domain} servers. "
+                    "You can sign out and clear this token at any time. Use of Twitch login is also governed by [Twitch's Privacy Notice](https://www.twitch.tv/p/legal/privacy-notice/)."
+                ),
+            },
+            {
+                "question": "Embedded Services",
+                "answer": (
+                    "YouTube: Videos play via YouTube's privacy-enhanced embed player (youtube-nocookie.com), governed by Google's [Privacy Policy](https://policies.google.com/privacy) and the [YouTube Terms of Service](https://www.youtube.com/t/terms).\n"
+                    "Twitch CDN: Chat replays load emote and badge images from static-cdn.jtvnw.net.\n"
+                    "Cloudflare: Traffic is routed through Cloudflare for HTTPS and security protection."
+                ),
+            },
+            {
+                "question": "YouTube API Services",
+                "answer": "YouTube API Services are used solely by the site's automated backend to upload archived streams. Visitors never sign in with Google on this site.",
+            },
+            {
+                "question": "Contact",
+                "answer": "For privacy or takedown requests, contact [tenzinniznetclips@gmail.com](mailto:tenzinniznetclips@gmail.com).",
+            },
+        ]
 
-    @flask_app.get("/terms-of-service")
-    def terms_of_service() -> str:
-        return render_template(
-            "legal.html",
-            site_title=cfg.site_title,
-            site_domain=cfg.site_domain,
-            twitch_channel=cfg.twitch_channel,
-            page_title="Terms of Service",
-            doc_code="TERMS",
-            doc_type="terms",
-            asset_version=_asset_version(),
-        )
+    def _default_terms_items() -> list[dict[str, str]]:
+        return [
+            {
+                "question": "Overview",
+                "answer": f"By using {cfg.site_title} ({cfg.site_domain}), you agree to these terms.",
+            },
+            {
+                "question": "Purpose",
+                "answer": f"This site provides a non-commercial archive of past Twitch streams and chat replays for {cfg.twitch_channel}.",
+            },
+            {
+                "question": "Video Hosting",
+                "answer": "Videos are hosted via Cloudflare R2 / Backblaze B2 and YouTube. Watching embedded YouTube videos is also subject to the [YouTube Terms of Service](https://www.youtube.com/t/terms).",
+            },
+            {
+                "question": "Live Chat",
+                "answer": "Messages sent in Twitch live chat are transmitted directly to Twitch and are subject to [Twitch's Terms of Service](https://www.twitch.tv/p/legal/terms-of-service/), Community Guidelines, and channel moderation rules.",
+            },
+            {
+                "question": "Content & Copyright",
+                "answer": f"Streams belong to {cfg.twitch_channel} and respective rights holders. Copyright inquiries can be submitted through YouTube or directly to the channel team.",
+            },
+            {
+                "question": "Disclaimer",
+                "answer": 'This archive is provided "as is" without warranties regarding availability or uptime.',
+            },
+        ]
 
-    def _get_faq_data() -> tuple[str, list[dict[str, str]]]:
-        default_items = [dict(item) for item in _DEFAULT_FAQ_ITEMS]
-        raw = catalog_store.get_kv_state(_FAQ_KV_KEY)
+    _EDITABLE_PAGES: dict[str, dict[str, Any]] = {
+        "faq": {
+            "kv_key": _FAQ_KV_KEY,
+            "default_updated_at": _FAQ_DEFAULT_UPDATED_AT,
+            "defaults": lambda: [dict(item) for item in _DEFAULT_FAQ_ITEMS],
+            "page_title": "FAQ",
+            "edit_title": "Edit FAQ",
+            "short_name": "FAQ",
+            "edit_label": "Edit FAQ",
+            "view_label": "View FAQ",
+            "doc_code": "FAQ",
+            "view_path": "/faq",
+            "edit_path": "/faq/edit",
+            "api_get_path": "/api/faq",
+            "api_save_path": "/api/admin/faq",
+        },
+        "privacy": {
+            "kv_key": _PRIVACY_KV_KEY,
+            "default_updated_at": _LEGAL_DEFAULT_UPDATED_AT,
+            "defaults": _default_privacy_items,
+            "page_title": "Privacy Policy",
+            "edit_title": "Edit Privacy Policy",
+            "short_name": "Privacy Policy",
+            "edit_label": "Edit Policy",
+            "view_label": "View Policy",
+            "doc_code": "PRIVACY",
+            "view_path": "/privacy-policy",
+            "edit_path": "/privacy-policy/edit",
+            "api_get_path": "/api/legal/privacy",
+            "api_save_path": "/api/admin/legal/privacy",
+        },
+        "terms": {
+            "kv_key": _TERMS_KV_KEY,
+            "default_updated_at": _LEGAL_DEFAULT_UPDATED_AT,
+            "defaults": _default_terms_items,
+            "page_title": "Terms of Service",
+            "edit_title": "Edit Terms of Service",
+            "short_name": "Terms of Service",
+            "edit_label": "Edit Terms",
+            "view_label": "View Terms",
+            "doc_code": "TERMS",
+            "view_path": "/terms-of-service",
+            "edit_path": "/terms-of-service/edit",
+            "api_get_path": "/api/legal/terms",
+            "api_save_path": "/api/admin/legal/terms",
+        },
+    }
+
+    def _get_editable_page_data(page_key: str) -> tuple[str, list[dict[str, str]]]:
+        meta = _EDITABLE_PAGES[page_key]
+        default_items = meta["defaults"]()
+        default_updated = meta["default_updated_at"]
+        raw = catalog_store.get_kv_state(meta["kv_key"])
         if not raw:
-            return _FAQ_DEFAULT_UPDATED_AT, default_items
+            return default_updated, default_items
         try:
             parsed = json.loads(raw)
         except (TypeError, ValueError):
-            return _FAQ_DEFAULT_UPDATED_AT, default_items
+            return default_updated, default_items
         if not isinstance(parsed, dict):
-            return _FAQ_DEFAULT_UPDATED_AT, default_items
+            return default_updated, default_items
         raw_items = parsed.get("items")
         if not isinstance(raw_items, list) or not raw_items:
-            return _FAQ_DEFAULT_UPDATED_AT, default_items
+            return default_updated, default_items
         clean_items: list[dict[str, str]] = []
         for entry in raw_items:
             if not isinstance(entry, dict):
@@ -1247,20 +1342,25 @@ def create_app(
             if q and a:
                 clean_items.append({"question": q, "answer": a})
         if not clean_items:
-            return _FAQ_DEFAULT_UPDATED_AT, default_items
-        updated_at = str(parsed.get("updated_at") or _FAQ_DEFAULT_UPDATED_AT).strip()
+            return default_updated, default_items
+        updated_at = str(parsed.get("updated_at") or default_updated).strip()
         return updated_at, clean_items
 
-    def _save_faq_data(items: list[dict[str, str]]) -> tuple[str, list[dict[str, str]]]:
+    def _save_editable_page_data(
+        page_key: str, items: list[dict[str, str]]
+    ) -> tuple[str, list[dict[str, str]]]:
+        meta = _EDITABLE_PAGES[page_key]
         now = datetime.now(timezone.utc)
         updated_at = f"{now.strftime('%B')} {now.day}, {now.year}"
         payload = {"updated_at": updated_at, "items": items}
-        catalog_store.set_kv_state(_FAQ_KV_KEY, json.dumps(payload, ensure_ascii=False))
+        catalog_store.set_kv_state(
+            meta["kv_key"], json.dumps(payload, ensure_ascii=False)
+        )
         return updated_at, items
 
-    @flask_app.get("/faq")
-    def faq() -> str:
-        updated_at, items = _get_faq_data()
+    def _render_editable_page(page_key: str, *, edit_mode: bool = False) -> str:
+        meta = _EDITABLE_PAGES[page_key]
+        updated_at, items = _get_editable_page_data(page_key)
         rendered_items = [
             {
                 "question": it["question"],
@@ -1273,35 +1373,62 @@ def create_app(
             site_title=cfg.site_title,
             site_domain=cfg.site_domain,
             twitch_channel=cfg.twitch_channel,
-            page_title="FAQ",
-            doc_code="FAQ",
-            doc_type="faq",
-            faq_items=rendered_items,
-            faq_updated_at=updated_at,
+            page_title=meta["edit_title"] if edit_mode else meta["page_title"],
+            doc_code=f"{meta['doc_code']}_EDIT" if edit_mode else meta["doc_code"],
+            doc_type=f"{page_key}_edit" if edit_mode else page_key,
+            page_key=page_key,
+            is_edit_mode=edit_mode,
+            page_short_name=meta["short_name"],
+            edit_label=meta["edit_label"],
+            view_label=meta["view_label"],
+            view_path=meta["view_path"],
+            edit_path=meta["edit_path"],
+            api_get_path=meta["api_get_path"],
+            api_save_path=meta["api_save_path"],
+            page_items=rendered_items,
+            page_updated_at=updated_at,
             twitch_client_id=(os.environ.get("TWITCH_CLIENT_ID") or "").strip(),
             asset_version=_asset_version(),
         )
+
+    @flask_app.get("/privacy-policy")
+    def privacy_policy() -> str:
+        return _render_editable_page("privacy", edit_mode=False)
+
+    @flask_app.get("/privacy-policy/edit")
+    def privacy_policy_edit() -> str:
+        return _render_editable_page("privacy", edit_mode=True)
+
+    @flask_app.get("/terms-of-service")
+    def terms_of_service() -> str:
+        return _render_editable_page("terms", edit_mode=False)
+
+    @flask_app.get("/terms-of-service/edit")
+    def terms_of_service_edit() -> str:
+        return _render_editable_page("terms", edit_mode=True)
+
+    @flask_app.get("/faq")
+    def faq() -> str:
+        return _render_editable_page("faq", edit_mode=False)
 
     @flask_app.get("/faq/edit")
     def faq_edit() -> str:
-        updated_at, _ = _get_faq_data()
-        return render_template(
-            "legal.html",
-            site_title=cfg.site_title,
-            site_domain=cfg.site_domain,
-            twitch_channel=cfg.twitch_channel,
-            page_title="Edit FAQ",
-            doc_code="FAQ_EDIT",
-            doc_type="faq_edit",
-            faq_updated_at=updated_at,
-            twitch_client_id=(os.environ.get("TWITCH_CLIENT_ID") or "").strip(),
-            asset_version=_asset_version(),
-        )
+        return _render_editable_page("faq", edit_mode=True)
 
     @flask_app.get("/api/faq")
     def api_faq() -> Response:
-        updated_at, items = _get_faq_data()
+        updated_at, items = _get_editable_page_data("faq")
         resp = jsonify({"ok": True, "updated_at": updated_at, "items": items})
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    @flask_app.get("/api/legal/<page_key>")
+    def api_legal_page(page_key: str) -> tuple[Response, int] | Response:
+        key = (page_key or "").strip().lower()
+        if key not in _EDITABLE_PAGES:
+            return jsonify({"ok": False, "error": "not_found"}), 404
+        updated_at, items = _get_editable_page_data(key)
+        resp = jsonify({"ok": True, "page": key, "updated_at": updated_at, "items": items})
         resp.headers["Cache-Control"] = "no-store"
         return resp
 
@@ -2246,8 +2373,12 @@ def create_app(
         resp.headers["Cache-Control"] = "no-store"
         return resp
 
-    @flask_app.route("/api/admin/faq", methods=["PUT", "POST"])
-    def admin_update_faq() -> tuple[Response, int] | Response:
+    def _handle_admin_editable_page_update(
+        page_key: str,
+    ) -> tuple[Response, int] | Response:
+        key = (page_key or "").strip().lower()
+        if key not in _EDITABLE_PAGES:
+            return jsonify({"ok": False, "error": "not_found"}), 404
         if _is_auth_rate_limited():
             return jsonify({"ok": False, "error": "rate_limited"}), 429
         if not _is_same_origin_request():
@@ -2260,18 +2391,26 @@ def create_app(
             _record_auth_failure()
             return jsonify({"ok": False, "error": "forbidden"}), 403
 
+        meta = _EDITABLE_PAGES[key]
         body = request.get_json(silent=True) or {}
         if body.get("reset") is True:
-            items = [dict(item) for item in _DEFAULT_FAQ_ITEMS]
-            updated_at, saved = _save_faq_data(items)
+            items = meta["defaults"]()
+            updated_at, saved = _save_editable_page_data(key, items)
             flask_app.logger.warning(
-                "AUDIT faq_reset actor=%s method=%s ip=%s",
+                "AUDIT page_reset page=%s actor=%s method=%s ip=%s",
+                key,
                 login,
                 auth_method,
                 _client_ip(),
             )
             resp = jsonify(
-                {"ok": True, "updated_at": updated_at, "items": saved, "reset": True}
+                {
+                    "ok": True,
+                    "page": key,
+                    "updated_at": updated_at,
+                    "items": saved,
+                    "reset": True,
+                }
             )
             resp.headers["Cache-Control"] = "no-store"
             return resp
@@ -2279,11 +2418,19 @@ def create_app(
         raw_items = body.get("items")
         if not isinstance(raw_items, list) or not raw_items:
             return jsonify(
-                {"ok": False, "error": "invalid_items", "message": "Provide at least one FAQ section."}
+                {
+                    "ok": False,
+                    "error": "invalid_items",
+                    "message": "Provide at least one section.",
+                }
             ), 400
         if len(raw_items) > 50:
             return jsonify(
-                {"ok": False, "error": "too_many_items", "message": "Maximum 50 FAQ sections allowed."}
+                {
+                    "ok": False,
+                    "error": "too_many_items",
+                    "message": "Maximum 50 sections allowed.",
+                }
             ), 400
 
         clean_items: list[dict[str, str]] = []
@@ -2310,17 +2457,26 @@ def create_app(
                 ), 400
             clean_items.append({"question": q, "answer": a})
 
-        updated_at, saved = _save_faq_data(clean_items)
+        updated_at, saved = _save_editable_page_data(key, clean_items)
         flask_app.logger.warning(
-            "AUDIT faq_update actor=%s method=%s sections=%d ip=%s",
+            "AUDIT page_update page=%s actor=%s method=%s sections=%d ip=%s",
+            key,
             login,
             auth_method,
             len(saved),
             _client_ip(),
         )
-        resp = jsonify({"ok": True, "updated_at": updated_at, "items": saved})
+        resp = jsonify({"ok": True, "page": key, "updated_at": updated_at, "items": saved})
         resp.headers["Cache-Control"] = "no-store"
         return resp
+
+    @flask_app.route("/api/admin/faq", methods=["PUT", "POST"])
+    def admin_update_faq() -> tuple[Response, int] | Response:
+        return _handle_admin_editable_page_update("faq")
+
+    @flask_app.route("/api/admin/legal/<page_key>", methods=["PUT", "POST"])
+    def admin_update_legal_page(page_key: str) -> tuple[Response, int] | Response:
+        return _handle_admin_editable_page_update(page_key)
 
     @flask_app.route("/api/admin/vods/<vod_id>", methods=["DELETE"])
     @flask_app.route("/api/admin/vods/<vod_id>/delete", methods=["POST"])

@@ -1123,3 +1123,76 @@ def test_api_streamer_logs_syncs_across_workers_and_no_store(web_env, monkeypatc
     assert rb2.status_code == 200
     assert rb2.headers.get("Cache-Control") == "no-store"
     assert rb2.get_json()["messages"][0]["id"] == "m2"
+
+
+def test_privacy_and_terms_editor_permissions_and_persistence(web_env, monkeypatch):
+    import vods_web.server as web_server
+
+    _, client, _, _ = web_env
+    monkeypatch.delenv("FAQ_EDITOR_USERS", raising=False)
+    monkeypatch.setenv("TWITCH_CLIENT_ID", "test-twitch-client-id")
+
+    # Edit pages render and public GET endpoints return default sections
+    assert client.get("/privacy-policy/edit").status_code == 200
+    assert client.get("/terms-of-service/edit").status_code == 200
+    assert client.get("/api/legal/unknown").status_code == 404
+    assert client.put("/api/admin/legal/unknown", json={"items": []}).status_code == 404
+
+    r_priv_api = client.get("/api/legal/privacy")
+    assert r_priv_api.status_code == 200
+    assert len(r_priv_api.get_json()["items"]) >= 5
+
+    r_terms_api = client.get("/api/legal/terms")
+    assert r_terms_api.status_code == 200
+    assert len(r_terms_api.get_json()["items"]) >= 5
+
+    # Unauthenticated PUT rejected
+    assert client.put("/api/admin/legal/privacy", json={"items": [{"question": "Q", "answer": "A"}]}).status_code == 401
+    assert client.put("/api/admin/legal/terms", json={"items": [{"question": "Q", "answer": "A"}]}).status_code == 401
+
+    def fake_validate(token, expected_client_id=""):
+        return {
+            "tok-trin": {"login": "trindotwtf", "user_id": "1", "client_id": expected_client_id},
+            "tok-other": {"login": "tenzinniznet", "user_id": "2", "client_id": expected_client_id},
+        }.get(token)
+
+    monkeypatch.setattr(web_server, "validate_twitch_oauth_token", fake_validate)
+
+    # Non-editor gets 403
+    assert client.put(
+        "/api/admin/legal/privacy",
+        headers={"Authorization": "Bearer tok-other"},
+        json={"items": [{"question": "Q", "answer": "A"}]},
+    ).status_code == 403
+
+    # trindotwtf can update Privacy Policy and Terms of Service, XSS is escaped, and reset restores defaults
+    r_save_priv = client.put(
+        "/api/admin/legal/privacy",
+        headers={"Authorization": "Bearer tok-trin"},
+        json={"items": [{"question": "Custom Privacy", "answer": "Check [Example](https://example.com) <script>bad()</script>"}]},
+    )
+    assert r_save_priv.status_code == 200
+    html_priv = client.get("/privacy-policy").get_data(as_text=True)
+    assert "Custom Privacy" in html_priv
+    assert 'href="https://example.com"' in html_priv
+    assert "<script>bad()</script>" not in html_priv
+
+    r_save_terms = client.put(
+        "/api/admin/legal/terms",
+        headers={"Authorization": "Bearer tok-trin"},
+        json={"items": [{"question": "Custom Terms", "answer": "Be nice on the site."}]},
+    )
+    assert r_save_terms.status_code == 200
+    html_terms = client.get("/terms-of-service").get_data(as_text=True)
+    assert "Custom Terms" in html_terms
+    assert "Be nice on the site." in html_terms
+
+    # Reset restores defaults
+    r_reset = client.put(
+        "/api/admin/legal/privacy",
+        headers={"Authorization": "Bearer tok-trin"},
+        json={"reset": True},
+    )
+    assert r_reset.status_code == 200
+    assert r_reset.get_json()["reset"] is True
+    assert "Information We Collect" in client.get("/privacy-policy").get_data(as_text=True)
