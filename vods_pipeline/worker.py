@@ -1042,7 +1042,7 @@ class PipelineWorker:
                 stage="recording_live",
                 vod_id=live.stream_id,
                 title=live.title,
-                detail="Recording live stream (unmuted)",
+                detail="Processing",
             )
             mp4_path = self.live_recorder.record_to_mp4(
                 self.settings.twitch_channel,
@@ -1054,7 +1054,7 @@ class PipelineWorker:
                     title=live.title,
                     bytes_done=info.get("bytes_done"),
                     speed_bps=info.get("speed_bps"),
-                    detail="Recording live stream (unmuted)",
+                    detail="Processing",
                 ),
                 stop_check=lambda: (
                     self._stop_event.is_set()

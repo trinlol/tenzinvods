@@ -2644,7 +2644,7 @@
     const st = String(p.stage || '');
     if (st === 'downloading_chat') return 'Chat';
     if (st === 'downloading_video' || st === 'downloading') return 'Downloading';
-    if (st === 'recording_live') return 'Live Rec';
+    if (st === 'recording_live') return 'Processing';
     if (st === 'uploading_r2') return 'R2 HLS';
     if (st === 'detecting_intro') return 'Intro Scan';
     if (st === 'generating_sprites') return 'Previews';
@@ -2673,10 +2673,12 @@
           const synth = document.createElement('article');
           synth.className = 'vod-card vod-card--synthetic has-active-progress';
           synth.dataset.vodId = targetId;
+          const isLiveRec = String(p.stage || '') === 'recording_live';
+          const synthDetail = isLiveRec ? 'Processing' : (p.detail || 'Processing');
           synth.innerHTML = `
             <div class="vod-thumb-wrap">
-              <div class="vod-thumb-fallback">Live Recording</div>
-              <span class="vod-badge vod-badge--pending">In Progress</span>
+              <div class="vod-thumb-fallback">Processing</div>
+              <span class="vod-badge vod-badge--pending">Processing</span>
               <div class="vod-card-progress">
                 <span class="vod-card-progress-pill">
                   <span class="vod-card-progress-dot" aria-hidden="true"></span>
@@ -2689,7 +2691,7 @@
             </div>
             <div class="vod-body">
               <h3 class="vod-title">${escapeHtml(p.title || 'Live Stream')}</h3>
-              <p class="vod-date-sub">${escapeHtml(p.detail || 'Recording live stream')}</p>
+              <p class="vod-date-sub">${escapeHtml(synthDetail)}</p>
             </div>
           `;
           el.catalogGrid.hidden = false;
@@ -2761,7 +2763,7 @@
           if (spd) rightBits.push(spd);
           if (clamped !== null) rightBits.push(`${clamped.toFixed(0)}%`);
 
-          if (leftEl) leftEl.textContent = p.detail || shortStageLabel(p);
+          if (leftEl) leftEl.textContent = p.stage === 'recording_live' ? 'Processing' : (p.detail || shortStageLabel(p));
           if (rightEl) rightEl.textContent = rightBits.join(' · ');
           if (fillEl) {
             if (clamped !== null) {
