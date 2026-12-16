@@ -122,6 +122,7 @@
       '#34D399', '#F472B6', '#FB923C', '#38BDF8', '#C084FC',
     ];
     const thirdPartyEmotes = new Map();
+    const twitchBadges = new Map();
     const PAGE_SIZE = 300;
 
     let allComments = [];
@@ -198,12 +199,45 @@
       return frags.map((f) => (Array.isArray(f) ? String(f[1] || '') : String(f))).join('');
     }
 
+    function resolveChatBadge(badgeKey) {
+      if (!badgeKey || twitchBadges.size === 0) return null;
+      const direct = twitchBadges.get(badgeKey);
+      if (direct) return direct;
+      const slash = badgeKey.indexOf('/');
+      if (slash < 1) return null;
+      const setId = badgeKey.slice(0, slash);
+      const ver = badgeKey.slice(slash + 1);
+      if (setId === 'subscriber') {
+        const num = parseInt(ver, 10);
+        if (Number.isFinite(num) && num >= 2000) {
+          const base = twitchBadges.get(`subscriber/${num % 1000}`);
+          if (base) return base;
+        }
+        return twitchBadges.get('subscriber/0') || twitchBadges.get('subscriber/1') || null;
+      }
+      return twitchBadges.get(`${setId}/1`) || twitchBadges.get(`${setId}/0`) || null;
+    }
+
+    function renderBadgesHtml(badgeKeys) {
+      if (!Array.isArray(badgeKeys) || !badgeKeys.length || twitchBadges.size === 0) return '';
+      const imgs = [];
+      for (let k = 0; k < badgeKeys.length; k += 1) {
+        const info = resolveChatBadge(String(badgeKeys[k] || ''));
+        if (!info || !info[0]) continue;
+        const url = escapeHtml(String(info[0]));
+        const title = escapeHtml(String(info[1] || badgeKeys[k]));
+        imgs.push(`<img class="chat-badge" src="${url}" alt="${title}" title="${title}" loading="lazy">`);
+      }
+      return imgs.length ? `<span class="vod-log-badges">${imgs.join('')}</span>` : '';
+    }
+
     function renderRowHtml(entry, origIdx) {
       const displaySec = Math.max(0, Math.floor((Number(entry[0]) || 0) - chatOffset));
       const tsStr = formatTimecode(displaySec);
       const name = String(entry[1] || 'Anonymous');
       const color = pickChatColor(name, entry[2]);
       const frags = Array.isArray(entry[3]) ? entry[3] : [];
+      const badgesHtml = renderBadgesHtml(entry[4]);
       const bodyParts = [];
       for (let j = 0; j < frags.length; j += 1) {
         const f = frags[j];
@@ -219,7 +253,7 @@
       return `
         <div class="vod-log-row${isHi ? ' is-highlighted' : ''}" data-msg-idx="${origIdx}">
           <a class="vod-log-ts" href="/vod/${encodeURIComponent(vodId)}?t=${displaySec}" title="Jump to ${tsStr} in VOD">${tsStr}</a>
-          <button type="button" class="vod-log-user" data-filter-user="${escapeHtml(name)}" style="color:${color}" title="Filter messages by ${escapeHtml(name)}">${escapeHtml(name)}:</button>
+          <span class="vod-log-author">${badgesHtml}<button type="button" class="vod-log-user" data-filter-user="${escapeHtml(name)}" style="color:${color}" title="Filter messages by ${escapeHtml(name)}">${escapeHtml(name)}:</button></span>
           <span class="vod-log-text">${bodyParts.join('')}</span>
           <button type="button" class="vod-log-copy" data-copy-idx="${origIdx}" title="Copy direct link to this message">Link</button>
         </div>
@@ -312,8 +346,35 @@
       } catch (_) {}
     }
 
+    async function loadBadges() {
+      try {
+        const cached = localStorage.getItem('vods_twitch_badges_v1');
+        if (cached) {
+          const parsed = JSON.parse(cached);
+          if (parsed && parsed.badges) {
+            Object.entries(parsed.badges).forEach(([k, v]) => {
+              if (k && Array.isArray(v) && v[0]) twitchBadges.set(k, v);
+            });
+          }
+        }
+        if (twitchBadges.size === 0) {
+          const r = await fetch('/api/badges', { headers: { Accept: 'application/json' } });
+          if (r.ok) {
+            const d = await r.json();
+            const map = (d && d.badges) || {};
+            Object.entries(map).forEach(([k, v]) => {
+              if (k && Array.isArray(v) && v[0]) twitchBadges.set(k, v);
+            });
+            try {
+              localStorage.setItem('vods_twitch_badges_v1', JSON.stringify({ ts: Date.now(), badges: map }));
+            } catch (_) {}
+          }
+        }
+      } catch (_) {}
+    }
+
     async function init() {
-      await loadEmotes();
+      await Promise.all([loadEmotes(), loadBadges()]);
       try {
         const resp = await fetch(`/api/vods/${encodeURIComponent(vodId)}/chat`, { headers: { Accept: 'application/json' } });
         if (!resp.ok) {

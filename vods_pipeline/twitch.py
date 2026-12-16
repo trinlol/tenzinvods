@@ -90,8 +90,12 @@ def resolve_twitch_downloader_bin(explicit: Optional[str] = None) -> str:
 def compact_chat_data(raw_data: dict[str, Any], vod_id: str) -> dict[str, Any]:
     """Convert verbose TwitchDownloaderCLI chat JSON into a compact web-overlay format.
 
-    Each comment is encoded as: [offset_sec, display_name, color, fragments]
-    where each fragment is either a plain string or [emote_id, emote_text].
+    Each comment is encoded as:
+      [offset_sec, display_name, color, fragments]
+    or, when the user has Twitch chat badges:
+      [offset_sec, display_name, color, fragments, badges]
+    where each fragment is either a plain string or [emote_id, emote_text],
+    and each badge is a "setID/version" string (e.g. "moderator/1", "subscriber/12").
     """
     raw_comments = raw_data.get("comments")
     if not isinstance(raw_comments, list):
@@ -118,6 +122,22 @@ def compact_chat_data(raw_data: dict[str, Any], vod_id: str) -> dict[str, Any]:
             msg = {}
         color = str(msg.get("user_color") or "").strip()
 
+        badges_out: list[str] = []
+        raw_badges = msg.get("user_badges")
+        if isinstance(raw_badges, list) and raw_badges:
+            seen_badges: set[str] = set()
+            for badge in raw_badges:
+                if not isinstance(badge, dict):
+                    continue
+                bid = str(badge.get("_id") or badge.get("id") or "").strip()
+                if not bid:
+                    continue
+                bver = str(badge.get("version") if badge.get("version") is not None else "1").strip() or "1"
+                bkey = f"{bid}/{bver}"
+                if bkey not in seen_badges:
+                    seen_badges.add(bkey)
+                    badges_out.append(bkey)
+
         fragments_out: list[Any] = []
         raw_fragments = msg.get("fragments")
         if isinstance(raw_fragments, list) and raw_fragments:
@@ -141,7 +161,10 @@ def compact_chat_data(raw_data: dict[str, Any], vod_id: str) -> dict[str, Any]:
         if not fragments_out:
             continue
 
-        compact_comments.append([offset_sec, display_name, color, fragments_out])
+        row: list[Any] = [offset_sec, display_name, color, fragments_out]
+        if badges_out:
+            row.append(badges_out)
+        compact_comments.append(row)
 
     compact_comments.sort(key=lambda row: row[0])
     return {

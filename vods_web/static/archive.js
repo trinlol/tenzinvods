@@ -41,6 +41,7 @@
 
   const chatCache = new Map();
   const thirdPartyEmotes = new Map();
+  const twitchBadges = new Map();
   let ytApiPromise = null;
   let ytPlayer = null;
   let hlsPlayer = null;
@@ -1144,6 +1145,107 @@
     } catch (_) {}
   }
 
+  const BADGES_STORAGE_KEY = 'vods_twitch_badges_v1';
+  const BADGES_STORAGE_TTL_MS = 6 * 60 * 60 * 1000;
+
+  function hydrateBadgesFromStorage() {
+    try {
+      const raw = window.localStorage.getItem(BADGES_STORAGE_KEY);
+      if (!raw) return false;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed.badges !== 'object') return false;
+      const entries = Object.entries(parsed.badges);
+      if (!entries.length) return false;
+      entries.forEach(([key, val]) => {
+        if (key && Array.isArray(val) && val[0]) {
+          twitchBadges.set(key, val);
+        }
+      });
+      const ts = Number(parsed.ts) || 0;
+      return (Date.now() - ts) < BADGES_STORAGE_TTL_MS;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async function loadTwitchBadges() {
+    const isFresh = hydrateBadgesFromStorage();
+    if (isFresh && twitchBadges.size > 0) {
+      return;
+    }
+    try {
+      const resp = await fetch('/api/badges', {
+        headers: { Accept: 'application/json' },
+      });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      const map = data && data.badges;
+      if (!map || typeof map !== 'object') return;
+      let changed = false;
+      Object.entries(map).forEach(([key, val]) => {
+        if (key && Array.isArray(val) && val[0]) {
+          const prev = twitchBadges.get(key);
+          if (!prev || prev[0] !== val[0]) {
+            twitchBadges.set(key, val);
+            changed = true;
+          }
+        }
+      });
+      try {
+        window.localStorage.setItem(
+          BADGES_STORAGE_KEY,
+          JSON.stringify({ ts: Date.now(), badges: map })
+        );
+      } catch (_) {}
+      if (changed && !state.isWatchingLive && state.chatComments && state.chatMode !== 'off') {
+        state.chatLastIdx = -2;
+        let t = state.chatPartStartSec;
+        if (activeVideoEl) {
+          t = state.chatPartStartSec + (Number(activeVideoEl.currentTime) || 0);
+        } else if (ytPlayer && typeof ytPlayer.getCurrentTime === 'function') {
+          try { t = state.chatPartStartSec + (Number(ytPlayer.getCurrentTime()) || 0); } catch (_) {}
+        }
+        renderChatAtTime(t);
+      }
+    } catch (_) {}
+  }
+
+  function resolveChatBadge(badgeKey) {
+    if (!badgeKey || twitchBadges.size === 0) return null;
+    const direct = twitchBadges.get(badgeKey);
+    if (direct) return direct;
+    const slash = badgeKey.indexOf('/');
+    if (slash < 1) return null;
+    const setId = badgeKey.slice(0, slash);
+    const ver = badgeKey.slice(slash + 1);
+    if (setId === 'subscriber') {
+      const num = parseInt(ver, 10);
+      if (Number.isFinite(num) && num >= 2000) {
+        const base = twitchBadges.get(`subscriber/${num % 1000}`);
+        if (base) return base;
+      }
+      return twitchBadges.get('subscriber/0') || twitchBadges.get('subscriber/1') || null;
+    }
+    return twitchBadges.get(`${setId}/1`) || twitchBadges.get(`${setId}/0`) || null;
+  }
+
+  function renderChatBadgesHtml(badgeKeys) {
+    if (!Array.isArray(badgeKeys) || !badgeKeys.length || twitchBadges.size === 0) {
+      return '';
+    }
+    const imgs = [];
+    for (let k = 0; k < badgeKeys.length; k += 1) {
+      const info = resolveChatBadge(String(badgeKeys[k] || ''));
+      if (!info || !info[0]) continue;
+      const url = escapeHtml(String(info[0]));
+      const title = escapeHtml(String(info[1] || badgeKeys[k]));
+      imgs.push(
+        `<img class="chat-badge" src="${url}" alt="${title}" title="${title}" loading="lazy">`
+      );
+    }
+    return imgs.length ? `<span class="chat-badges">${imgs.join('')}</span>` : '';
+  }
+
   function buildChatRowsHtml(comments, startIdx, endIdx, includeTimestamp) {
     const rows = [];
     for (let i = startIdx; i <= endIdx; i += 1) {
@@ -1153,6 +1255,7 @@
       const name = entry[1] || 'Anonymous';
       const color = pickChatColor(name, entry[2]);
       const frags = Array.isArray(entry[3]) ? entry[3] : [];
+      const badgesHtml = renderChatBadgesHtml(entry[4]);
       const bodyParts = [];
 
       for (let j = 0; j < frags.length; j += 1) {
@@ -1169,7 +1272,7 @@
       }
 
       rows.push(
-        `<p class="chat-msg">${ts}<span class="chat-user" style="color:${color}">${escapeHtml(name)}:</span><span class="chat-text">${bodyParts.join('')}</span></p>`
+        `<p class="chat-msg">${ts}${badgesHtml}<span class="chat-user" style="color:${color}">${escapeHtml(name)}:</span><span class="chat-text">${bodyParts.join('')}</span></p>`
       );
     }
     return rows.join('');
@@ -4559,6 +4662,7 @@
   updateHeaderAuthUi();
   bindEvents();
   loadThirdPartyEmotes();
+  loadTwitchBadges();
   pollPipelineProgress();
   setInterval(pollPipelineProgress, 3000);
   (async () => {

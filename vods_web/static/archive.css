@@ -1426,6 +1426,25 @@ body.is-holiday-halloween .legal-card::before {
   margin: 0;
 }
 
+.chat-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  vertical-align: middle;
+  margin-right: 0.28rem;
+  transform: translateY(-1px);
+}
+
+.chat-badge {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  border-radius: 2px;
+  object-fit: contain;
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+
 .chat-user {
   font-weight: 600;
   margin-right: 0.32rem;
@@ -4468,6 +4487,20 @@ a.vod-yt-menu-item:hover {
 .vod-log-ts:hover {
   color: #d6bcfa;
   text-decoration: underline;
+}
+
+.vod-log-author {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  flex-shrink: 0;
+}
+
+.vod-log-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
 }
 
 .vod-log-user {

@@ -447,3 +447,46 @@ class TestVideoSplitter:
         csv_path.write_text("part_000.mp4,0.0,100.0\n", encoding="utf-8")
         with pytest.raises(SplitterError):
             parse_parts_csv(csv_path, tmp_path)
+
+
+def test_compact_chat_data_preserves_badges_and_omits_empty():
+    from vods_pipeline.twitch import compact_chat_data
+
+    raw = {
+        "comments": [
+            {
+                "content_offset_seconds": 12.5,
+                "commenter": {"display_name": "ModUser"},
+                "message": {
+                    "user_color": "#00FF00",
+                    "user_badges": [
+                        {"_id": "moderator", "version": "1"},
+                        {"_id": "subscriber", "version": "12"},
+                        {"_id": "moderator", "version": "1"},
+                    ],
+                    "fragments": [{"text": "hello chat"}],
+                },
+            },
+            {
+                "content_offset_seconds": 5.0,
+                "commenter": {"display_name": "NormalUser"},
+                "message": {
+                    "user_color": "#FFFFFF",
+                    "user_badges": [],
+                    "fragments": [{"text": "first"}],
+                },
+            },
+        ]
+    }
+    compact = compact_chat_data(raw, "v12345")
+    assert compact["vod_id"] == "12345"
+    assert compact["count"] == 2
+    # Sorted by timestamp: NormalUser (5.0) has no 5th badge element; ModUser (12.5) has deduped badges
+    assert compact["comments"][0] == [5.0, "NormalUser", "#FFFFFF", ["first"]]
+    assert compact["comments"][1] == [
+        12.5,
+        "ModUser",
+        "#00FF00",
+        ["hello chat"],
+        ["moderator/1", "subscriber/12"],
+    ]

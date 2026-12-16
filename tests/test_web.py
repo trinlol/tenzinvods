@@ -1044,3 +1044,39 @@ def test_clips_storage_and_api_endpoint(web_env, monkeypatch):
     assert r_dl.data == b"FAKE_MP4_BYTES"
     assert "attachment" in (r_dl.headers.get("Content-Disposition") or "")
     assert "FirstClipSlug.mp4" in (r_dl.headers.get("Content-Disposition") or "")
+
+
+def test_api_badges_returns_and_caches_twitch_badges(web_env, monkeypatch):
+    import vods_web.server as web_server
+
+    _app, _client, store, settings = web_env
+    calls = {"n": 0}
+
+    def fake_fetch(channel: str):
+        calls["n"] += 1
+        return {
+            "channel": channel,
+            "count": 2,
+            "badges": {
+                "moderator/1": ["https://static-cdn.jtvnw.net/badges/v1/mod/2", "Moderator"],
+                "subscriber/12": ["https://static-cdn.jtvnw.net/badges/v1/sub12/2", "1-Year Subscriber"],
+            },
+        }
+
+    monkeypatch.setattr(web_server, "fetch_twitch_badges", fake_fetch)
+    app = create_app(settings=settings, store=store)
+    client = app.test_client()
+
+    r1 = client.get("/api/badges")
+    assert r1.status_code == 200
+    body = r1.get_json()
+    assert body["count"] == 2
+    assert body["badges"]["moderator/1"][1] == "Moderator"
+    assert body["badges"]["subscriber/12"][1] == "1-Year Subscriber"
+    assert "max-age=3600" in (r1.headers.get("Cache-Control") or "")
+
+    # Second call should serve from in-memory cache without re-fetching
+    r2 = client.get("/api/badges")
+    assert r2.status_code == 200
+    assert calls["n"] == 1
+    assert (settings.db_path.parent / "badges_cache.json").is_file()

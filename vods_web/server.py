@@ -452,6 +452,69 @@ def fetch_third_party_emotes(channel: str) -> dict[str, Any]:
     }
 
 
+_BADGES_CACHE_TTL_SEC = 21600.0
+
+
+def fetch_twitch_badges(channel: str) -> dict[str, Any]:
+    """Fetch Twitch global and channel-specific chat badges via Twitch public GQL."""
+    login = (channel or "").strip().lstrip("@").lower()
+    badges: dict[str, list[str]] = {}
+    if not login:
+        return {"channel": channel, "count": 0, "badges": badges}
+
+    body = json.dumps(
+        {
+            "query": (
+                "query($login: String!) { "
+                "badges { setID version title imageURL(size: DOUBLE) } "
+                "user(login: $login) { "
+                "broadcastBadges { setID version title imageURL(size: DOUBLE) } "
+                "} }"
+            ),
+            "variables": {"login": login},
+        }
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        "https://gql.twitch.tv/gql",
+        data=body,
+        headers={
+            "Client-ID": _TWITCH_GQL_CLIENT_ID,
+            "Content-Type": "application/json",
+            "User-Agent": "tenzinvods/1.0",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+        data = (payload or {}).get("data") or {}
+        global_list = data.get("badges") or []
+        channel_list = ((data.get("user") or {}).get("broadcastBadges")) or []
+
+        for group in (global_list, channel_list):
+            if not isinstance(group, list):
+                continue
+            for item in group:
+                if not isinstance(item, dict):
+                    continue
+                set_id = str(item.get("setID") or "").strip()
+                version = str(
+                    item.get("version") if item.get("version") is not None else ""
+                ).strip()
+                url = str(item.get("imageURL") or "").strip()
+                title = str(item.get("title") or set_id).strip()
+                if set_id and version and url:
+                    badges[f"{set_id}/{version}"] = [url, title]
+    except Exception:
+        pass
+
+    return {
+        "channel": channel,
+        "count": len(badges),
+        "badges": badges,
+    }
+
+
 _STREAMER_LOGS_CACHE_TTL_SEC = 180.0
 _DEFAULT_STREAMER_LOG_CHANNELS: tuple[str, ...] = (
     "tenzinniznet",
@@ -1381,6 +1444,90 @@ def create_app(
         data = _refresh_emotes_sync()
         resp = jsonify(data)
         resp.headers["Cache-Control"] = "public, max-age=900"
+        return resp
+
+    _badges_cache_path = cfg.db_path.parent / "badges_cache.json"
+    _badges_cache: dict[str, Any] = {"ts": 0.0, "data": None, "refreshing": False}
+    _badges_lock = threading.Lock()
+
+    def _load_badges_from_disk() -> None:
+        try:
+            if not _badges_cache_path.is_file():
+                return
+            raw = json.loads(_badges_cache_path.read_text(encoding="utf-8"))
+            if (
+                isinstance(raw, dict)
+                and raw.get("channel", "").lower() == cfg.twitch_channel.lower()
+                and isinstance(raw.get("badges"), dict)
+                and raw.get("badges")
+            ):
+                age = max(0.0, time.time() - _badges_cache_path.stat().st_mtime)
+                with _badges_lock:
+                    _badges_cache["data"] = raw
+                    _badges_cache["ts"] = time.monotonic() - age
+        except Exception:
+            pass
+
+    def _refresh_badges_sync() -> dict[str, Any]:
+        data = fetch_twitch_badges(cfg.twitch_channel)
+        now_ts = time.monotonic()
+        with _badges_lock:
+            if data.get("badges") or _badges_cache.get("data") is None:
+                _badges_cache["ts"] = now_ts
+                _badges_cache["data"] = data
+            _badges_cache["refreshing"] = False
+        if data.get("badges"):
+            try:
+                tmp_path = _badges_cache_path.with_suffix(".json.tmp")
+                tmp_path.write_text(json.dumps(data), encoding="utf-8")
+                os.replace(tmp_path, _badges_cache_path)
+            except Exception:
+                pass
+        return data
+
+    def _trigger_badges_refresh_async() -> None:
+        with _badges_lock:
+            if _badges_cache.get("refreshing"):
+                return
+            _badges_cache["refreshing"] = True
+
+        def _bg() -> None:
+            try:
+                _refresh_badges_sync()
+            except Exception:
+                with _badges_lock:
+                    _badges_cache["refreshing"] = False
+
+        threading.Thread(target=_bg, name="badges-refresh", daemon=True).start()
+
+    _load_badges_from_disk()
+    if store is None and not os.environ.get("PYTEST_CURRENT_TEST"):
+        with _badges_lock:
+            need_warm_badges = (
+                _badges_cache.get("data") is None
+                or (time.monotonic() - float(_badges_cache.get("ts", 0.0)))
+                >= _BADGES_CACHE_TTL_SEC
+            )
+        if need_warm_badges:
+            _trigger_badges_refresh_async()
+
+    @flask_app.get("/api/badges")
+    def api_badges() -> Response:
+        now_ts = time.monotonic()
+        with _badges_lock:
+            cached = _badges_cache.get("data")
+            age = now_ts - float(_badges_cache.get("ts", 0.0))
+
+        if cached is not None:
+            if age >= _BADGES_CACHE_TTL_SEC:
+                _trigger_badges_refresh_async()
+            resp = jsonify(cached)
+            resp.headers["Cache-Control"] = "public, max-age=3600"
+            return resp
+
+        data = _refresh_badges_sync()
+        resp = jsonify(data)
+        resp.headers["Cache-Control"] = "public, max-age=3600"
         return resp
 
     _logs_cache_path = cfg.db_path.parent / "streamer_logs_cache.json"
