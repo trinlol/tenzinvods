@@ -224,16 +224,14 @@
 
   function syncUrl(vod, partIndex, replace) {
     if (!vod) return;
-    const parts = getParts(vod);
-    const isMulti = parts.length > 1;
     const basePath = `/vod/${encodeURIComponent(vod.vod_id)}`;
-    const nextUrl = isMulti ? `${basePath}?part=${partIndex + 1}` : basePath;
+    const nextUrl = basePath;
     if (window.location.pathname + window.location.search !== nextUrl) {
       const fn = replace ? window.history.replaceState : window.history.pushState;
-      fn.call(window.history, { vodId: vod.vod_id, partIndex }, '', nextUrl);
+      fn.call(window.history, { vodId: vod.vod_id, partIndex: 0 }, '', nextUrl);
     }
     const siteTitle = (state.catalog && state.catalog.site && state.catalog.site.title) || 'VOD Archive';
-    document.title = vod.title ? `${vod.title} — ${siteTitle}` : siteTitle;
+    document.title = vod.title ? `${vod.title} - ${siteTitle}` : siteTitle;
   }
 
   /* ------------------------------------------------------------------------
@@ -2386,7 +2384,9 @@
     }
 
     el.copyLinkBtn.addEventListener('click', async () => {
-      const url = window.location.href;
+      const url = (!state.isWatchingLive && state.activeVodId)
+        ? `${window.location.origin}/vod/${encodeURIComponent(state.activeVodId)}`
+        : window.location.origin + '/';
       try {
         await navigator.clipboard.writeText(url);
         el.copyLinkBtn.textContent = 'Copied';
