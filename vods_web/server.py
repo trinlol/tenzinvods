@@ -613,9 +613,14 @@ def fetch_streamer_chat_logs(
     username: str,
     channels: list[str] | None = None,
     per_channel_limit: int = 12,
-    max_messages: int = 80,
+    max_messages: int = 100,
 ) -> dict[str, Any]:
-    """Fetch recent Twitch chat messages sent by `username` across channels via public Rustlog."""
+    """Fetch recent Twitch chat messages sent by `username` across channels via public Rustlog.
+
+    Queries logs.ivr.fi first (fast, ~0.5-1s for major channels) and falls back
+    to logs.spanix.team (wider channel index, slower queries, throttled to 3
+    concurrent requests with a 20s timeout) when a channel isn't indexed on ivr.fi.
+    """
     clean_user = (username or "").strip().lstrip("@").lower()
     target_channels = channels if channels is not None else _resolve_log_channels(clean_user)
     if not clean_user or not target_channels:
@@ -627,43 +632,57 @@ def fetch_streamer_chat_logs(
             "messages": [],
         }
 
+    spanix_sem = threading.Semaphore(3)
+
+    def _parse_rustlog_messages(ch: str, raw_msgs: list[Any]) -> list[dict[str, Any]]:
+        parsed: list[dict[str, Any]] = []
+        for m in raw_msgs:
+            if not isinstance(m, dict):
+                continue
+            # type 1 = PRIVMSG (actual typed message; skip timeouts/raids/anniversary notices)
+            msg_type = m.get("type")
+            if msg_type is not None and msg_type != 1:
+                continue
+            text = str(m.get("text") or "").strip()
+            ts = str(m.get("timestamp") or "").strip()
+            if not text or not ts:
+                continue
+            tags = m.get("tags") if isinstance(m.get("tags"), dict) else {}
+            parsed.append(
+                {
+                    "id": str(m.get("id") or f"{ch}:{ts}:{text[:24]}"),
+                    "channel": str(m.get("channel") or ch).strip().lower(),
+                    "display_name": str(m.get("displayName") or username).strip(),
+                    "text": text,
+                    "timestamp": ts,
+                    "emotes": _parse_irc_emotes_tag(str(tags.get("emotes") or "")),
+                }
+            )
+        return parsed
+
     def _fetch_channel(ch: str) -> list[dict[str, Any]]:
-        for base in ("https://logs.spanix.team", "https://logs.ivr.fi"):
+        # 1. Try logs.ivr.fi first (fast for major channels; skip if primary channel is known-only on spanix)
+        providers: tuple[tuple[str, float, bool], ...] = (
+            ("https://logs.ivr.fi", 8.0, False),
+            ("https://logs.spanix.team", 20.0, True),
+        )
+        for base, timeout_sec, throttle in providers:
             url = (
                 f"{base}/channel/{ch}/user/{clean_user}"
                 f"?reverse&json&limit={per_channel_limit}"
             )
             try:
-                payload = _http_get_json(url, timeout=6.0)
+                if throttle:
+                    with spanix_sem:
+                        payload = _http_get_json(url, timeout=timeout_sec)
+                else:
+                    payload = _http_get_json(url, timeout=timeout_sec)
             except Exception:
                 continue
             raw_msgs = (payload or {}).get("messages") if isinstance(payload, dict) else None
             if not isinstance(raw_msgs, list):
                 continue
-            parsed: list[dict[str, Any]] = []
-            for m in raw_msgs:
-                if not isinstance(m, dict):
-                    continue
-                # type 1 = PRIVMSG (actual typed message; skip timeouts/raids/anniversary notices)
-                msg_type = m.get("type")
-                if msg_type is not None and msg_type != 1:
-                    continue
-                text = str(m.get("text") or "").strip()
-                ts = str(m.get("timestamp") or "").strip()
-                if not text or not ts:
-                    continue
-                tags = m.get("tags") if isinstance(m.get("tags"), dict) else {}
-                parsed.append(
-                    {
-                        "id": str(m.get("id") or f"{ch}:{ts}:{text[:24]}"),
-                        "channel": str(m.get("channel") or ch).strip().lower(),
-                        "display_name": str(m.get("displayName") or username).strip(),
-                        "text": text,
-                        "timestamp": ts,
-                        "emotes": _parse_irc_emotes_tag(str(tags.get("emotes") or "")),
-                    }
-                )
-            return parsed
+            return _parse_rustlog_messages(ch, raw_msgs)
         return []
 
     all_msgs: list[dict[str, Any]] = []
@@ -1693,8 +1712,56 @@ def create_app(
         except Exception:
             pass
 
+    def _merge_logs_payload(
+        existing: dict[str, Any] | None, fresh: dict[str, Any], max_messages: int = 100
+    ) -> dict[str, Any]:
+        """Merge newly fetched messages with previously cached messages so partial timeouts never lose recent logs."""
+        by_id: dict[str, dict[str, Any]] = {}
+        for source in (existing, fresh):
+            if not isinstance(source, dict):
+                continue
+            for m in source.get("messages") or []:
+                if not isinstance(m, dict):
+                    continue
+                mid = str(m.get("id") or "")
+                ts = str(m.get("timestamp") or "")
+                if mid and ts:
+                    by_id[mid] = m
+        merged = sorted(
+            by_id.values(),
+            key=lambda m: str(m.get("timestamp") or ""),
+            reverse=True,
+        )[:max_messages]
+        ch_counts: dict[str, int] = {}
+        for msg in merged:
+            c = str(msg.get("channel") or "").strip().lower()
+            if c:
+                ch_counts[c] = ch_counts.get(c, 0) + 1
+        channel_summary = [
+            {"channel": c, "count": cnt}
+            for c, cnt in sorted(ch_counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        ]
+        return {
+            "ok": True,
+            "user": str(
+                fresh.get("user")
+                or (existing or {}).get("user")
+                or cfg.twitch_channel.lower()
+            ),
+            "fetched_at": str(
+                fresh.get("fetched_at")
+                or datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+            ),
+            "channels": channel_summary,
+            "messages": merged,
+        }
+
     def _refresh_logs_sync() -> dict[str, Any]:
-        data = fetch_streamer_chat_logs(cfg.twitch_channel)
+        _load_logs_from_disk(only_if_newer=True)
+        fresh = fetch_streamer_chat_logs(cfg.twitch_channel)
+        with _logs_lock:
+            existing = _logs_cache.get("data")
+        data = _merge_logs_payload(existing, fresh)
         now_ts = time.monotonic()
         written_mtime_ns = 0
         if data.get("messages"):

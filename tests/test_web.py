@@ -1124,6 +1124,23 @@ def test_api_streamer_logs_syncs_across_workers_and_no_store(web_env, monkeypatc
     assert rb2.headers.get("Cache-Control") == "no-store"
     assert rb2.get_json()["messages"][0]["id"] == "m2"
 
+    # A partial/degraded refresh returning only older messages must MERGE and never lose newer messages
+    older_partial = {
+        "user": settings.twitch_channel.lower(),
+        "count": 1,
+        "messages": [{"id": "m0", "channel": "zoil", "text": "old fallback msg", "timestamp": "2026-12-01T10:00:00Z"}],
+    }
+    monkeypatch.setattr(web_server, "fetch_streamer_chat_logs", lambda ch: older_partial)
+    # Age out the 10s cooldown via backdated disk mtime + fresh app instance
+    st2 = cache_file.stat()
+    os.utime(cache_file, ns=(st2.st_atime_ns, st2.st_mtime_ns - 60_000_000_000))
+    worker_c = create_app(settings=settings, store=store).test_client()
+    rc = worker_c.get("/api/streamer-logs?refresh=1")
+    assert rc.status_code == 200
+    ids = [m["id"] for m in rc.get_json()["messages"]]
+    assert ids[0] == "m2"
+    assert "m0" in ids
+
 
 def test_privacy_and_terms_editor_permissions_and_persistence(web_env, monkeypatch):
     import vods_web.server as web_server
