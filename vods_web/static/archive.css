@@ -3105,9 +3105,9 @@ a.vod-yt-menu-item:hover {
 
 .streamer-logs-drawer {
   position: fixed;
-  top: 60px;
+  top: var(--drawer-top, 61px);
   left: 0;
-  bottom: 0;
+  bottom: var(--drawer-bottom, 0px);
   width: min(370px, calc(100vw - 24px));
   z-index: 45;
   display: flex;
