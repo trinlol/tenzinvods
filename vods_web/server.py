@@ -252,13 +252,23 @@ def fetch_twitch_live_status(channel: str) -> dict[str, Any]:
         return base
 
     user = ((payload or {}).get("data") or {}).get("user") or {}
-    stream = user.get("stream")
-    if not isinstance(stream, dict):
-        return base
-
-    game_obj = stream.get("game") or {}
     roles_obj = user.get("roles") or {}
     followers_obj = user.get("followers") or {}
+    avatar_url = str(user.get("profileImageURL") or "")
+    is_partner = bool(roles_obj.get("isPartner"))
+    followers_cnt = int(followers_obj.get("totalCount") or 0)
+
+    stream = user.get("stream")
+    if not isinstance(stream, dict):
+        return {
+            **base,
+            "channel": str(user.get("displayName") or channel),
+            "avatar": avatar_url,
+            "is_partner": is_partner,
+            "followers": followers_cnt,
+        }
+
+    game_obj = stream.get("game") or {}
     raw_tags = stream.get("freeformTags") or []
     tags = [
         str(t.get("name") or "").strip()
@@ -273,9 +283,9 @@ def fetch_twitch_live_status(channel: str) -> dict[str, Any]:
         "title": str(stream.get("title") or ""),
         "game": str(game_obj.get("name") or ""),
         "game_box_art": str(game_obj.get("boxArtURL") or ""),
-        "avatar": str(user.get("profileImageURL") or ""),
-        "is_partner": bool(roles_obj.get("isPartner")),
-        "followers": int(followers_obj.get("totalCount") or 0),
+        "avatar": avatar_url,
+        "is_partner": is_partner,
+        "followers": followers_cnt,
         "tags": tags,
         "viewers": int(stream.get("viewersCount") or 0),
         "started_at": str(stream.get("createdAt") or ""),

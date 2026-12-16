@@ -565,6 +565,47 @@
     el.deckGame.textContent = vod.game || 'Stream';
     el.deckDuration.textContent = formatTimecode(vod.duration_sec);
 
+    const vodSourcePill = document.getElementById('vod-source-pill');
+    if (vodSourcePill) vodSourcePill.hidden = !vod.hls_url;
+
+    const vodSizePill = document.getElementById('vod-size-pill');
+    const vodSizeText = document.getElementById('vod-size-text');
+    if (vodSizePill && vodSizeText) {
+      const fsize = Number(vod.file_size_bytes) || 0;
+      if (fsize > 0) {
+        vodSizeText.textContent = formatFileSize(fsize);
+        vodSizePill.hidden = false;
+      } else {
+        vodSizePill.hidden = true;
+      }
+    }
+
+    const vodDeckChapters = document.getElementById('vod-deck-chapters');
+    if (vodDeckChapters) {
+      const chaps = Array.isArray(vod.chapters) ? vod.chapters : [];
+      if (chaps.length > 1) {
+        el.deckGame.hidden = true;
+        vodDeckChapters.hidden = false;
+        vodDeckChapters.innerHTML = chaps
+          .map((ch) => {
+            const label = String(ch.game || ch.title || 'Stream');
+            const sec = Math.max(0, Number(ch.start_sec) || 0);
+            return `<button type="button" class="vod-chapter-chip" data-deck-seek="${sec}" title="Jump to ${escapeHtml(label)} (${formatTimecode(sec)})"><span class="vod-chapter-chip-name">${escapeHtml(label)}</span><span class="vod-chapter-chip-ts">${formatTimecode(sec)}</span></button>`;
+          })
+          .join('');
+        vodDeckChapters.querySelectorAll('[data-deck-seek]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const target = parseFloat(btn.getAttribute('data-deck-seek') || '0') || 0;
+            jumpToVodTimestamp(vod.vod_id, target);
+          });
+        });
+      } else {
+        el.deckGame.hidden = false;
+        vodDeckChapters.hidden = true;
+        vodDeckChapters.innerHTML = '';
+      }
+    }
+
     if (isMultiPart && activePart) {
       el.monitorReelIndicator.hidden = false;
       el.monitorReelIndicator.textContent = `Part ${partIndex + 1} of ${parts.length}`;
@@ -624,7 +665,7 @@
     }
     if (vod.hls_url) {
       linksHtml.push(
-        `<button type="button" class="btn-subtle js-open-vod-dl" data-vod-id="${escapeHtml(vod.vod_id)}">Download</button>`
+        `<button type="button" class="vod-dl-cta js-open-vod-dl" data-vod-id="${escapeHtml(vod.vod_id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 16l-5-5h3V4h4v7h3l-5 5zm-7 2h14v2H5v-2z"/></svg><span>Download</span></button>`
       );
     }
     if (state.isAdmin) {
@@ -3418,6 +3459,16 @@
       if (!resp.ok) return;
       const data = await resp.json();
       state.liveData = data && data.live ? data : null;
+
+      // Sync streamer avatar & partner badge onto the VOD broadcast card
+      if (data && data.avatar) {
+        const vodAv = document.getElementById('vod-card-avatar');
+        if (vodAv) vodAv.src = data.avatar;
+      }
+      if (data && data.is_partner) {
+        const vodTick = document.getElementById('vod-partner-tick');
+        if (vodTick) vodTick.hidden = false;
+      }
 
       if (!data || !data.live) {
         if (twitchBtn) {
