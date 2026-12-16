@@ -1531,43 +1531,64 @@ def create_app(
         return resp
 
     _logs_cache_path = cfg.db_path.parent / "streamer_logs_cache.json"
-    _logs_cache: dict[str, Any] = {"ts": 0.0, "data": None, "refreshing": False}
+    _logs_cache: dict[str, Any] = {
+        "ts": 0.0,
+        "mtime_ns": 0,
+        "data": None,
+        "refreshing": False,
+    }
     _logs_lock = threading.Lock()
 
-    def _load_logs_from_disk() -> None:
+    def _load_logs_from_disk(only_if_newer: bool = False) -> None:
         try:
             if not _logs_cache_path.is_file():
                 return
+            st = _logs_cache_path.stat()
+            if only_if_newer:
+                with _logs_lock:
+                    if st.st_mtime_ns <= int(_logs_cache.get("mtime_ns") or 0):
+                        return
             raw = json.loads(_logs_cache_path.read_text(encoding="utf-8"))
             if (
                 isinstance(raw, dict)
                 and raw.get("user", "").lower() == cfg.twitch_channel.lower()
                 and isinstance(raw.get("messages"), list)
             ):
-                age = max(0.0, time.time() - _logs_cache_path.stat().st_mtime)
+                age = max(0.0, time.time() - st.st_mtime)
                 with _logs_lock:
-                    _logs_cache["data"] = raw
-                    _logs_cache["ts"] = time.monotonic() - age
+                    if (
+                        not only_if_newer
+                        or st.st_mtime_ns > int(_logs_cache.get("mtime_ns") or 0)
+                    ):
+                        _logs_cache["data"] = raw
+                        _logs_cache["ts"] = time.monotonic() - age
+                        _logs_cache["mtime_ns"] = st.st_mtime_ns
         except Exception:
             pass
 
     def _refresh_logs_sync() -> dict[str, Any]:
         data = fetch_streamer_chat_logs(cfg.twitch_channel)
         now_ts = time.monotonic()
-        with _logs_lock:
-            if data.get("messages") or _logs_cache.get("data") is None:
-                _logs_cache["ts"] = now_ts
-                _logs_cache["data"] = data
-            _logs_cache["refreshing"] = False
+        written_mtime_ns = 0
         if data.get("messages"):
             try:
-                tmp_path = _logs_cache_path.with_suffix(".json.tmp")
+                tmp_path = _logs_cache_path.with_suffix(
+                    f".{os.getpid()}.json.tmp"
+                )
                 tmp_path.write_text(
                     json.dumps(data, ensure_ascii=False), encoding="utf-8"
                 )
                 os.replace(tmp_path, _logs_cache_path)
+                written_mtime_ns = _logs_cache_path.stat().st_mtime_ns
             except Exception:
                 pass
+        with _logs_lock:
+            if data.get("messages") or _logs_cache.get("data") is None:
+                _logs_cache["ts"] = now_ts
+                _logs_cache["data"] = data
+                if written_mtime_ns:
+                    _logs_cache["mtime_ns"] = written_mtime_ns
+            _logs_cache["refreshing"] = False
         return data
 
     def _trigger_logs_refresh_async() -> None:
@@ -1585,7 +1606,7 @@ def create_app(
 
         threading.Thread(target=_bg, name="streamer-logs-refresh", daemon=True).start()
 
-    _load_logs_from_disk()
+    _load_logs_from_disk(only_if_newer=False)
     if store is None and not os.environ.get("PYTEST_CURRENT_TEST"):
         with _logs_lock:
             need_logs_warm = (
@@ -1596,24 +1617,49 @@ def create_app(
         if need_logs_warm:
             _trigger_logs_refresh_async()
 
+        def _logs_poller_loop() -> None:
+            while True:
+                time.sleep(_STREAMER_LOGS_CACHE_TTL_SEC)
+                try:
+                    _load_logs_from_disk(only_if_newer=True)
+                    with _logs_lock:
+                        age = time.monotonic() - float(_logs_cache.get("ts", 0.0))
+                        busy = bool(_logs_cache.get("refreshing"))
+                    if not busy and age >= _STREAMER_LOGS_CACHE_TTL_SEC - 5.0:
+                        _refresh_logs_sync()
+                except Exception:
+                    pass
+
+        threading.Thread(
+            target=_logs_poller_loop, name="streamer-logs-poller", daemon=True
+        ).start()
+
     @flask_app.get("/api/streamer-logs")
     def api_streamer_logs() -> Response:
+        # Sync with disk so all gunicorn workers immediately serve refreshes written by any worker
+        _load_logs_from_disk(only_if_newer=True)
         now_ts = time.monotonic()
         force_refresh = (request.args.get("refresh") or "").strip() == "1"
         with _logs_lock:
             cached = _logs_cache.get("data")
             age = now_ts - float(_logs_cache.get("ts", 0.0))
 
+        if force_refresh and (cached is None or age >= 10.0):
+            data = _refresh_logs_sync()
+            resp = jsonify(data)
+            resp.headers["Cache-Control"] = "no-store"
+            return resp
+
         if cached is not None:
-            if age >= _STREAMER_LOGS_CACHE_TTL_SEC or (force_refresh and age >= 30.0):
+            if age >= _STREAMER_LOGS_CACHE_TTL_SEC:
                 _trigger_logs_refresh_async()
             resp = jsonify(cached)
-            resp.headers["Cache-Control"] = "public, max-age=60"
+            resp.headers["Cache-Control"] = "no-store"
             return resp
 
         data = _refresh_logs_sync()
         resp = jsonify(data)
-        resp.headers["Cache-Control"] = "public, max-age=60"
+        resp.headers["Cache-Control"] = "no-store"
         return resp
 
     _clips_sync_lock = threading.Lock()

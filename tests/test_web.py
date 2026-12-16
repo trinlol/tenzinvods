@@ -1080,3 +1080,46 @@ def test_api_badges_returns_and_caches_twitch_badges(web_env, monkeypatch):
     assert r2.status_code == 200
     assert calls["n"] == 1
     assert (settings.db_path.parent / "badges_cache.json").is_file()
+
+
+def test_api_streamer_logs_syncs_across_workers_and_no_store(web_env, monkeypatch):
+    import json
+    import os
+    import vods_web.server as web_server
+
+    _app, _client, store, settings = web_env
+    first_payload = {
+        "user": settings.twitch_channel.lower(),
+        "count": 1,
+        "messages": [{"id": "m1", "channel": "tenzinniznet", "text": "older msg", "timestamp": "2026-12-16T10:00:00Z"}],
+    }
+    second_payload = {
+        "user": settings.twitch_channel.lower(),
+        "count": 1,
+        "messages": [{"id": "m2", "channel": "tenzinniznet", "text": "newest msg", "timestamp": "2026-12-16T11:30:00Z"}],
+    }
+
+    monkeypatch.setattr(web_server, "fetch_streamer_chat_logs", lambda ch: first_payload)
+    worker_a = create_app(settings=settings, store=store).test_client()
+    worker_b = create_app(settings=settings, store=store).test_client()
+
+    # Worker A fetches initial logs and writes disk cache; Worker B warms from disk
+    ra1 = worker_a.get("/api/streamer-logs")
+    assert ra1.status_code == 200
+    assert ra1.headers.get("Cache-Control") == "no-store"
+    assert ra1.get_json()["messages"][0]["id"] == "m1"
+
+    rb1 = worker_b.get("/api/streamer-logs")
+    assert rb1.get_json()["messages"][0]["id"] == "m1"
+
+    # Simulate another worker writing newer messages to disk with a newer mtime
+    cache_file = settings.db_path.parent / "streamer_logs_cache.json"
+    cache_file.write_text(json.dumps(second_payload), encoding="utf-8")
+    st = cache_file.stat()
+    os.utime(cache_file, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))
+
+    # Worker B must immediately pick up the newer disk cache instead of serving stale memory
+    rb2 = worker_b.get("/api/streamer-logs")
+    assert rb2.status_code == 200
+    assert rb2.headers.get("Cache-Control") == "no-store"
+    assert rb2.get_json()["messages"][0]["id"] == "m2"

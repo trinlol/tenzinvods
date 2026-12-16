@@ -3895,7 +3895,10 @@
     }
     try {
       const url = forceRefresh ? '/api/streamer-logs?refresh=1' : '/api/streamer-logs';
-      const resp = await fetch(url, { headers: { Accept: 'application/json' } });
+      const resp = await fetch(url, {
+        headers: { Accept: 'application/json' },
+        cache: 'no-store',
+      });
       if (!resp.ok) throw new Error('HTTP ' + resp.status);
       streamerLogsData = await resp.json();
       populateLogsChannelFilter();
