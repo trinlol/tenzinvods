@@ -1246,7 +1246,7 @@ class PipelineWorker:
 
         cutoff = datetime.now(timezone.utc) - timedelta(hours=max(1.0, float(max_age_hours)))
         candidates: list[dict[str, Any]] = []
-        for vod in self.store.list_vods(limit=25, include_hidden=True):
+        for vod in self.store.list_vods(include_hidden=True)[:25]:
             vod_dt = _parse_iso_utc(str(vod.get("uploaded_at") or vod.get("created_at") or ""))
             if vod_dt is not None and vod_dt < cutoff:
                 continue
