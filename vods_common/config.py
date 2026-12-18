@@ -71,6 +71,8 @@ class Settings:
     r2_secret_access_key: str = ""
     r2_bucket: str = ""
     r2_public_base_url: str = ""
+    discord_webhook_url: str = ""
+    youtube_global_block_threshold: int = 180
 
     def __post_init__(self) -> None:
         if self.target_privacy not in VALID_PRIVACY_VALUES:
@@ -190,6 +192,8 @@ class Settings:
         r2_secret_access_key = (env.get("S3_SECRET_ACCESS_KEY") or env.get("B2_APPLICATION_KEY") or env.get("R2_SECRET_ACCESS_KEY") or "").strip()
         r2_bucket = (env.get("S3_BUCKET") or env.get("B2_BUCKET") or env.get("R2_BUCKET") or "").strip()
         r2_public_base_url = (env.get("S3_PUBLIC_BASE_URL") or env.get("B2_PUBLIC_BASE_URL") or env.get("R2_PUBLIC_BASE_URL") or "").strip().rstrip("/")
+        discord_webhook_url = (env.get("DISCORD_WEBHOOK_URL") or "").strip()
+        youtube_global_block_threshold = _parse_int(env, ("YOUTUBE_GLOBAL_BLOCK_THRESHOLD",), 180)
 
         return cls(
             site_domain=site_domain,
@@ -223,4 +227,6 @@ class Settings:
             r2_secret_access_key=r2_secret_access_key,
             r2_bucket=r2_bucket,
             r2_public_base_url=r2_public_base_url,
+            discord_webhook_url=discord_webhook_url,
+            youtube_global_block_threshold=youtube_global_block_threshold,
         )

@@ -577,3 +577,101 @@ def test_record_only_never_downloads_vods(tmp_path: Path):
     assert summary["status"] == "ok"
     twitch.discover_archives.assert_not_called()
     twitch.download_vod.assert_not_called()
+
+
+def test_global_block_status_and_discord_alert_dedupe(tmp_path: Path, monkeypatch):
+    from datetime import datetime, timezone
+    from unittest.mock import patch
+    from vods_pipeline.youtube_client import YouTubeClient
+    import vods_pipeline.worker as worker_mod
+
+    # 1. Verify YouTubeClient.fetch_global_block_statuses distinguishes global vs partial blocks
+    fake_service = MagicMock()
+    fake_service.videos().list().execute.return_value = {
+        "items": [
+            {
+                "id": "ytGlobal01",
+                "snippet": {"title": "Part 1"},
+                "status": {"uploadStatus": "processed"},
+                "contentDetails": {"regionRestriction": {"blocked": [f"C{i}" for i in range(249)]}},
+            },
+            {
+                "id": "ytPartial2",
+                "snippet": {"title": "Part 2"},
+                "status": {"uploadStatus": "processed"},
+                "contentDetails": {"regionRestriction": {"blocked": ["BY", "RU"]}},
+            },
+            {
+                "id": "ytClean003",
+                "snippet": {"title": "Part 3"},
+                "status": {"uploadStatus": "processed"},
+                "contentDetails": {},
+            },
+        ]
+    }
+    yt_client = YouTubeClient(tmp_path / "token.json", tmp_path / "secrets.json")
+    with patch.object(yt_client, "_get_service", return_value=fake_service):
+        statuses = yt_client.fetch_global_block_statuses(
+            ["ytGlobal01", "ytPartial2", "ytClean003"], global_threshold=180
+        )
+
+    assert statuses["ytGlobal01"]["is_global_block"] is True
+    assert statuses["ytGlobal01"]["blocked_count"] == 249
+    assert statuses["ytPartial2"]["is_global_block"] is False
+    assert statuses["ytPartial2"]["blocked_count"] == 2
+    assert statuses["ytClean003"]["is_global_block"] is False
+
+    # 2. Verify worker alerts Discord ONCE for globally blocked part and ignores partial blocks
+    settings = Settings(
+        site_domain="tenzinvods.com",
+        discord_webhook_url="https://discord.com/api/webhooks/123/abc",
+        data_dir=tmp_path / "data",
+        thumbs_dir=tmp_path / "data" / "thumbs",
+        chats_dir=tmp_path / "data" / "chats",
+        staging_dir=tmp_path / "staging",
+        secrets_dir=tmp_path / "secrets",
+    )
+    settings.ensure_dirs()
+    settings.token_path.write_text("{}", encoding="utf-8")
+    store = CatalogStore.from_settings(settings)
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    store.upsert_vod(
+        "990011",
+        channel="TenzinNiznet",
+        title="Test Stream",
+        uploaded_at=now_iso,
+        status="uploaded",
+    )
+    store.replace_vod_parts(
+        "990011",
+        [
+            {"part_index": 1, "part_count": 2, "start_sec": 0.0, "end_sec": 10800.0, "youtube_id": "ytGlobal01", "state": "ready"},
+            {"part_index": 2, "part_count": 2, "start_sec": 10800.0, "end_sec": 20000.0, "youtube_id": "ytPartial2", "state": "ready"},
+        ],
+    )
+
+    youtube = MagicMock()
+    youtube.fetch_global_block_statuses.return_value = statuses
+    sent_alerts = []
+
+    def fake_send(webhook_url, **kwargs):
+        sent_alerts.append((webhook_url, kwargs))
+        return True
+
+    monkeypatch.setattr(worker_mod, "send_discord_global_block_alert", fake_send)
+
+    worker = PipelineWorker(
+        settings=settings,
+        store=store,
+        twitch=MagicMock(),
+        splitter=MagicMock(),
+        youtube=youtube,
+    )
+    assert worker.check_youtube_global_blocks() == 1
+    assert len(sent_alerts) == 1
+    assert sent_alerts[0][1]["youtube_id"] == "ytGlobal01"
+    assert sent_alerts[0][1]["blocked_count"] == 249
+
+    # Second call should NOT re-alert for ytGlobal01
+    assert worker.check_youtube_global_blocks() == 0
+    assert len(sent_alerts) == 1

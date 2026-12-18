@@ -1018,3 +1018,73 @@ class YouTubeClient:
         ).execute()
         logger.info("Updated YouTube video %s title -> %s", vid, clean_title)
         return True
+
+    def fetch_global_block_statuses(
+        self,
+        video_ids: list[str] | tuple[str, ...],
+        *,
+        global_threshold: int = 180,
+    ) -> dict[str, dict[str, Any]]:
+        """Batch-check YouTube videos for global copyright blocks (1 quota unit per 50 IDs).
+
+        Ignores partial geo-blocks (e.g. RU/BY) and normal monetized claims.
+        A video is flagged as `is_global_block=True` only when YouTube rejected it for
+        copyright, blocked it in >= `global_threshold` territories, or restricted it
+        to <= 15 allowed territories.
+        """
+        clean_ids = [str(v or "").strip() for v in video_ids if str(v or "").strip()]
+        if not clean_ids:
+            return {}
+
+        service = self._get_service()
+        results: dict[str, dict[str, Any]] = {}
+        threshold = max(50, int(global_threshold))
+
+        for start in range(0, len(clean_ids), 50):
+            chunk = clean_ids[start : start + 50]
+            try:
+                resp = (
+                    service.videos()
+                    .list(part="snippet,status,contentDetails", id=",".join(chunk))
+                    .execute()
+                )
+            except Exception as exc:
+                if _is_quota_exceeded_error(exc):
+                    raise QuotaExceededError(f"YouTube quota exceeded: {exc}") from exc
+                raise
+
+            for item in (resp or {}).get("items") or []:
+                vid = str(item.get("id") or "").strip()
+                if not vid:
+                    continue
+                snippet = item.get("snippet") or {}
+                status_obj = item.get("status") or {}
+                cd = item.get("contentDetails") or {}
+                rr = cd.get("regionRestriction")
+                blocked_list = rr.get("blocked") if isinstance(rr, dict) else None
+                allowed_list = rr.get("allowed") if isinstance(rr, dict) else None
+                blocked_count = len(blocked_list) if isinstance(blocked_list, list) else 0
+                allowed_count = len(allowed_list) if isinstance(allowed_list, list) else None
+                upload_status = str(status_obj.get("uploadStatus") or "").strip()
+                rejection_reason = str(status_obj.get("rejectionReason") or "").strip()
+
+                is_copyright_rejected = (
+                    upload_status == "rejected" and rejection_reason == "copyright"
+                )
+                is_global_block = (
+                    is_copyright_rejected
+                    or blocked_count >= threshold
+                    or (allowed_count is not None and allowed_count <= 15)
+                )
+
+                results[vid] = {
+                    "video_id": vid,
+                    "title": str(snippet.get("title") or ""),
+                    "upload_status": upload_status,
+                    "rejection_reason": rejection_reason,
+                    "blocked_count": blocked_count,
+                    "allowed_count": allowed_count,
+                    "is_global_block": is_global_block,
+                }
+
+        return results

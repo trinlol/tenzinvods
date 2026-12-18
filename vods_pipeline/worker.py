@@ -9,6 +9,7 @@ import shutil
 import signal
 import sys
 import threading
+import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -39,6 +40,69 @@ from vods_pipeline.youtube_client import (
 )
 
 logger = logging.getLogger(__name__)
+
+_YT_GLOBAL_BLOCK_ALERTED_KV_KEY = "yt_global_block_alerted_json"
+
+
+def send_discord_global_block_alert(
+    webhook_url: str,
+    *,
+    vod_id: str,
+    vod_title: str,
+    part_index: int,
+    part_count: int,
+    youtube_id: str,
+    blocked_count: int = 0,
+    rejection_reason: str = "",
+    site_domain: str = "",
+) -> bool:
+    """Send a Discord webhook notification for a globally blocked YouTube VOD part."""
+    url = str(webhook_url or "").strip()
+    if not url or not youtube_id:
+        return False
+
+    studio_url = f"https://studio.youtube.com/video/{youtube_id}/copyright"
+    watch_url = f"https://www.youtube.com/watch?v={youtube_id}"
+    reason_text = (
+        "Rejected by YouTube for copyright"
+        if rejection_reason == "copyright"
+        else f"Blocked in {blocked_count} countries"
+        if blocked_count > 0
+        else "Blocked globally"
+    )
+    part_label = f"Part {part_index}/{part_count}" if part_count > 1 else "Full VOD"
+    links = [f"[Open YouTube Studio (Trim/Mute)]({studio_url})", f"[YouTube Video]({watch_url})"]
+    if site_domain and vod_id:
+        links.append(f"[View on {site_domain}](https://{site_domain}/vod/{vod_id})")
+
+    payload = {
+        "username": "VOD Archive Alerts",
+        "embeds": [
+            {
+                "title": f"YouTube VOD Globally Blocked ({part_label})",
+                "url": studio_url,
+                "color": 0xEF4444,
+                "description": (
+                    f"**{vod_title or f'VOD {vod_id}'}**\n"
+                    f"Status: {reason_text}\n\n"
+                    + " | ".join(links)
+                ),
+                "footer": {"text": f"Video ID: {youtube_id}"},
+                "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+            }
+        ],
+    }
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "User-Agent": "tenzinvods/1.0",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        return 200 <= int(getattr(resp, "status", 200)) < 300
 
 
 def _parse_iso_utc(value: str) -> Optional[datetime]:
@@ -985,6 +1049,13 @@ class PipelineWorker:
                         self.store.export_catalog()
                         errors.append(f"{vod['vod_id']}: {exc}")
 
+            try:
+                self.check_youtube_global_blocks()
+            except (QuotaExceededError, YouTubeAuthError) as exc:
+                logger.warning("Global block check deferred: %s", exc)
+            except Exception:
+                logger.exception("Global block check failed")
+
             status = "ok" if not errors else "partial"
             summary = (
                 f"discovered={vods_discovered} uploaded={parts_uploaded} "
@@ -1154,6 +1225,100 @@ class PipelineWorker:
         )
         return True
 
+    def check_youtube_global_blocks(self, *, max_age_hours: float = 48.0) -> int:
+        """Check recently uploaded YouTube parts for global copyright blocks and alert Discord once."""
+        webhook_url = (self.settings.discord_webhook_url or "").strip()
+        if not webhook_url:
+            return 0
+        if not self._youtube_ready():
+            return 0
+
+        raw_alerted = self.store.get_kv_state(_YT_GLOBAL_BLOCK_ALERTED_KV_KEY)
+        alerted_list: list[str] = []
+        if raw_alerted:
+            try:
+                parsed = json.loads(raw_alerted)
+                if isinstance(parsed, list):
+                    alerted_list = [str(x) for x in parsed if str(x).strip()]
+            except (TypeError, ValueError):
+                alerted_list = []
+        alerted_set = set(alerted_list)
+
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=max(1.0, float(max_age_hours)))
+        candidates: list[dict[str, Any]] = []
+        for vod in self.store.list_vods(limit=25, include_hidden=True):
+            vod_dt = _parse_iso_utc(str(vod.get("uploaded_at") or vod.get("created_at") or ""))
+            if vod_dt is not None and vod_dt < cutoff:
+                continue
+            parts = vod.get("parts") or []
+            for p in parts:
+                yt_id = str(p.get("youtube_id") or "").strip()
+                if not yt_id or yt_id in alerted_set:
+                    continue
+                candidates.append(
+                    {
+                        "vod_id": str(vod.get("vod_id") or ""),
+                        "vod_title": str(vod.get("title") or ""),
+                        "part_index": int(p.get("part_index") or 1),
+                        "part_count": int(p.get("part_count") or len(parts) or 1),
+                        "youtube_id": yt_id,
+                    }
+                )
+
+        if not candidates:
+            return 0
+
+        statuses = self.youtube.fetch_global_block_statuses(
+            [c["youtube_id"] for c in candidates],
+            global_threshold=self.settings.youtube_global_block_threshold,
+        )
+
+        sent = 0
+        changed = False
+        for c in candidates:
+            yt_id = c["youtube_id"]
+            info = statuses.get(yt_id)
+            if not info or not info.get("is_global_block"):
+                continue
+            try:
+                ok = send_discord_global_block_alert(
+                    webhook_url,
+                    vod_id=c["vod_id"],
+                    vod_title=c["vod_title"],
+                    part_index=c["part_index"],
+                    part_count=c["part_count"],
+                    youtube_id=yt_id,
+                    blocked_count=int(info.get("blocked_count") or 0),
+                    rejection_reason=str(info.get("rejection_reason") or ""),
+                    site_domain=self.settings.site_domain,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Failed to send Discord global-block alert for %s: %s", yt_id, exc
+                )
+                continue
+            if ok:
+                sent += 1
+                alerted_list.append(yt_id)
+                alerted_set.add(yt_id)
+                changed = True
+                logger.warning(
+                    "Sent Discord alert for globally blocked YouTube part %s (VOD %s part %d/%d, blocked_count=%d)",
+                    yt_id,
+                    c["vod_id"],
+                    c["part_index"],
+                    c["part_count"],
+                    int(info.get("blocked_count") or 0),
+                )
+
+        if changed:
+            trimmed = alerted_list[-200:]
+            self.store.set_kv_state(
+                _YT_GLOBAL_BLOCK_ALERTED_KV_KEY,
+                json.dumps(trimmed, ensure_ascii=False),
+            )
+        return sent
+
     def run_daemon(self, *, seed_vod_id: Optional[str] = None) -> None:
         """Run continuous polling loop with graceful SIGTERM/SIGINT handling."""
 
@@ -1177,13 +1342,16 @@ class PipelineWorker:
 
             remaining = max(1, int(self.settings.poll_interval_seconds))
             live_check_accum = 0
+            block_check_accum = 0
             live_interval = max(15, int(self.settings.live_poll_interval_seconds))
+            block_interval = 600
             while remaining > 0 and not self._stop_event.is_set():
                 step = min(5, remaining)
                 if self._stop_event.wait(timeout=step):
                     break
                 remaining -= step
                 live_check_accum += step
+                block_check_accum += step
                 if (
                     self.settings.enable_live_recording
                     and live_check_accum >= live_interval
@@ -1191,6 +1359,17 @@ class PipelineWorker:
                     live_check_accum = 0
                     if self._try_record_live_stream():
                         break
+                if (
+                    self.settings.discord_webhook_url
+                    and block_check_accum >= block_interval
+                ):
+                    block_check_accum = 0
+                    try:
+                        self.check_youtube_global_blocks()
+                    except (QuotaExceededError, YouTubeAuthError) as exc:
+                        logger.warning("Global block check deferred: %s", exc)
+                    except Exception:
+                        logger.exception("Periodic global block check failed")
                 if self.store.is_sync_requested():
                     logger.info(
                         "Admin sync-request detected; running immediate privacy sync"
@@ -1225,6 +1404,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         help="Download and compact Twitch chat for a specific VOD ID and exit.",
     )
+    parser.add_argument(
+        "--check-blocks-now",
+        action="store_true",
+        help="Check recent YouTube uploads for global copyright blocks and alert Discord.",
+    )
     return parser.parse_args(argv)
 
 
@@ -1246,6 +1430,11 @@ def main(argv: list[str] | None = None) -> int:
             settings.staging_dir / f"chat_{clean_id}",
             chats_dir=settings.chats_dir,
         )
+        return 0
+
+    if args.check_blocks_now:
+        sent = worker.check_youtube_global_blocks()
+        logger.info("Global block check complete (alerts_sent=%d)", sent)
         return 0
 
     if args.sync_privacy_only:
