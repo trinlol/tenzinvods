@@ -358,11 +358,11 @@ def build_youtube_description(
     )
     part_dur = max(0.0, float(end_sec or 0.0) - float(start_sec or 0.0))
 
-    # Build unified, strictly ascending YouTube Chapters (game categories + copyright muted windows)
-    base_entries: list[tuple[float, float, str]] = []
+    # Build YouTube Chapters from game/category segments only (never include copyright/muted audio timestamps)
+    chapter_entries: list[tuple[float, float, str]] = []
     if chapters:
         if intro_ts >= 10.0:
-            base_entries.append((0.0, intro_ts, "Intro"))
+            chapter_entries.append((0.0, intro_ts, "Intro"))
         for ch in chapters:
             ch_title = " ".join(str(ch.get("title") or "").split())
             if not ch_title:
@@ -373,49 +373,7 @@ def build_youtube_description(
                 if e_val <= intro_ts + 1.0:
                     continue
                 s_val = max(s_val, intro_ts)
-            base_entries.append((s_val, e_val, ch_title))
-    elif muted_ranges:
-        total_span = max(part_dur, max(float(me) for _, me in muted_ranges))
-        if intro_ts >= 10.0 and total_span > intro_ts:
-            base_entries.append((0.0, intro_ts, "Intro"))
-            base_entries.append((intro_ts, total_span, "Stream"))
-        elif total_span > 0:
-            base_entries.append((0.0, total_span, "Stream"))
-
-    # Interleave copyright muted intervals into base_entries so YouTube shows them
-    # directly on the video timeline & in the description in the same start-end format.
-    if base_entries and muted_ranges:
-        norm_mutes = sorted(
-            (max(0.0, float(ms)), max(0.0, float(me)))
-            for ms, me in muted_ranges
-            if float(me) - float(ms) >= 1.0
-        )
-        interleaved: list[tuple[float, float, str]] = []
-        for bs, be, btitle in base_entries:
-            cursor = bs
-            for ms, me in norm_mutes:
-                if me <= cursor or ms >= be:
-                    continue
-                ov_s = max(cursor, ms)
-                ov_e = min(be, me)
-                if ov_s - cursor >= 1.0:
-                    interleaved.append((cursor, ov_s, btitle))
-                if ov_e - ov_s >= 1.0:
-                    interleaved.append((ov_s, ov_e, "Muted Audio (Copyright)"))
-                cursor = ov_e
-            if be - cursor >= 1.0:
-                interleaved.append((cursor, be, btitle))
-        # Merge any adjacent identical titles created across chapter boundaries
-        merged_entries: list[tuple[float, float, str]] = []
-        for s_val, e_val, title_val in interleaved:
-            if merged_entries and merged_entries[-1][2] == title_val and abs(s_val - merged_entries[-1][1]) <= 1.5:
-                ps, _, pt = merged_entries[-1]
-                merged_entries[-1] = (ps, max(merged_entries[-1][1], e_val), pt)
-            else:
-                merged_entries.append((s_val, e_val, title_val))
-        chapter_entries = merged_entries
-    else:
-        chapter_entries = base_entries
+            chapter_entries.append((s_val, e_val, ch_title))
 
     if chapter_entries:
         lines.append("")
@@ -429,9 +387,6 @@ def build_youtube_description(
             )
             e_str = format_chapter_timestamp(disp_end)
             lines.append(f"{s_str} {ch_title} ({s_str} - {e_str})")
-        if muted_ranges and site_domain:
-            lines.append("")
-            lines.append(f"Full unmuted VOD: https://{site_domain}")
     elif part_index == 1 and intro_end_sec > 5:
         lines.append("")
         lines.append("Timestamps:")

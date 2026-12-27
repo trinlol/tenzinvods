@@ -47,7 +47,7 @@ def test_build_timeline_slices():
     ]
 
 
-def test_youtube_description_includes_muted_ranges():
+def test_youtube_description_excludes_muted_ranges():
     desc = build_youtube_description(
         channel="TenzinNiznet",
         uploaded_at="2026-12-14T00:00:00Z",
@@ -58,9 +58,9 @@ def test_youtube_description_includes_muted_ranges():
         muted_ranges=[(608.0, 1418.0)],
         site_domain="tenzinvods.com",
     )
-    assert "Chapters:" in desc
-    assert "10:08 Muted Audio (Copyright) (10:08 - 23:37)" in desc
-    assert "https://tenzinvods.com" in desc
+    assert "Muted" not in desc
+    assert "Copyright" not in desc
+    assert "Chapters:" not in desc
 
 
 def _measure_mean_volume_db(video_path: Path, start: float, dur: float) -> float:

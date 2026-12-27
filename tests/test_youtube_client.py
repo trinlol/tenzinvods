@@ -415,6 +415,8 @@ def test_clip_chapters_to_part_and_youtube_description():
         part_count=2,
         start_sec=0.0,
         end_sec=10800.0,
+        muted_ranges=[(120.0, 240.0)],
+        site_domain="tenzinvods.com",
         stream_title="Big Stream",
         chapters=part1,
     )
@@ -422,6 +424,9 @@ def test_clip_chapters_to_part_and_youtube_description():
     assert "00:00 Just Chatting (00:00 - 01:15)" in desc
     assert "01:16 GTA 6 (01:16 - 33:23)" in desc
     assert "33:24 Arc Raiders (33:24 - 3:00:00)" in desc
+    assert "Muted" not in desc
+    assert "Copyright" not in desc
+    assert "unmuted" not in desc.lower()
 
     # Part 2 [10800 .. 12000] starts at 00:00 with Arc Raiders
     part2 = clip_chapters_to_part(vod_chapters, 10800.0, 12000.0, chat_offset_sec=29.0)
