@@ -417,73 +417,544 @@ body.is-holiday-christmas .yt-playlists-panel::before {
   height: 16px;
 }
 
-/* Subtle seasonal top-edge accent bars for the other preset holidays */
+/* ==========================================================================
+   Full-Site Integrated Seasonal Themes (Palettes, Surfaces, Headers & Title Art)
+   ========================================================================== */
+
+/* Shared bespoke title decoration container for non-Christmas holidays */
+.site-title.has-holiday-ornament {
+  padding: 0.62rem 0.78rem 0.28rem;
+  margin-left: -0.78rem;
+  border-radius: 12px;
+  transition: filter 0.25s ease;
+}
+
+.site-title.has-holiday-ornament:hover {
+  filter: brightness(1.12);
+}
+
+.site-title.has-holiday-ornament a {
+  background-size: 220% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: xmas-title-shimmer 7s ease-in-out infinite;
+}
+
+.title-holiday-art {
+  position: absolute;
+  left: -4px;
+  right: -4px;
+  top: -11px;
+  height: 26px;
+  z-index: 3;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.title-holiday-art svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow: visible;
+}
+
+/* Shared seasonal surface polish */
+body[class*="is-holiday-"] .site-header {
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+body[class*="is-holiday-"] .vod-card {
+  transition: transform 0.18s ease, border-color 0.2s ease, box-shadow 0.22s ease, background-color 0.2s ease;
+}
+
+body[class*="is-holiday-"] .chat-sidebar,
+body[class*="is-holiday-"] .live-stream-card,
+body[class*="is-holiday-"] .vod-player-info,
+body[class*="is-holiday-"] .yt-playlists-panel,
+body[class*="is-holiday-"] .streamer-logs-drawer,
+body[class*="is-holiday-"] .legal-card,
+body[class*="is-holiday-"] .vod-log-shell {
+  background-color: var(--bg-surface);
+  border-color: var(--border-subtle);
+}
+
+body[class*="is-holiday-"] .streamer-logs-tab {
+  background: var(--bg-surface);
+  border-color: var(--border-hover);
+}
+
+/* 1. CHRISTMAS — Alpine Frost & Warm Hearth (Dec 1 - Dec 27) */
+body.is-holiday-christmas {
+  --bg-canvas: #12181e;
+  --bg-surface: #182028;
+  --bg-elevated: #202a34;
+  --bg-hover: #273440;
+  --border-subtle: rgba(186, 230, 253, 0.11);
+  --border-hover: rgba(253, 224, 71, 0.28);
+  --holiday-accent: #fbbf24;
+  --holiday-accent-2: #ef4444;
+  --holiday-glow: rgba(251, 191, 36, 0.14);
+  background-image:
+    radial-gradient(ellipse 90% 42% at 50% -6%, rgba(30, 96, 74, 0.26), transparent 68%),
+    radial-gradient(ellipse 55% 32% at 88% 4%, rgba(185, 28, 28, 0.14), transparent 65%),
+    radial-gradient(ellipse 50% 30% at 12% 8%, rgba(56, 189, 248, 0.12), transparent 65%);
+  background-attachment: fixed;
+}
+
+body.is-holiday-christmas .site-header {
+  background: linear-gradient(180deg, rgba(19, 30, 38, 0.94), rgba(18, 24, 30, 0.88));
+  border-bottom-color: rgba(253, 224, 71, 0.2);
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.35);
+}
+
+body.is-holiday-christmas .vod-card:hover {
+  border-color: rgba(253, 224, 71, 0.34);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42), 0 0 18px rgba(251, 191, 36, 0.1);
+}
+
+body.is-holiday-christmas .vod-card.is-selected {
+  border-color: rgba(251, 191, 36, 0.55);
+  box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.22), 0 10px 28px rgba(0, 0, 0, 0.45);
+}
+
+body.is-holiday-christmas .archive-footer {
+  border-top-color: rgba(186, 230, 253, 0.14);
+  background: linear-gradient(180deg, transparent, rgba(16, 38, 34, 0.35));
+}
+
+/* 2. NEW YEAR — Midnight Champagne & Art Deco Gala (Dec 28 - Jan 3) */
+body.is-holiday-newyear {
+  --bg-canvas: #0e101b;
+  --bg-surface: #151828;
+  --bg-elevated: #1e2238;
+  --bg-hover: #262b46;
+  --border-subtle: rgba(253, 230, 138, 0.13);
+  --border-hover: rgba(253, 230, 138, 0.34);
+  --holiday-accent: #f6d365;
+  --holiday-accent-2: #a78bfa;
+  --holiday-glow: rgba(246, 211, 101, 0.16);
+  background-image:
+    radial-gradient(ellipse 85% 44% at 50% -8%, rgba(246, 211, 101, 0.16), transparent 66%),
+    radial-gradient(ellipse 60% 38% at 15% 10%, rgba(139, 92, 246, 0.16), transparent 68%),
+    radial-gradient(ellipse 55% 34% at 86% 12%, rgba(245, 158, 11, 0.12), transparent 68%);
+  background-attachment: fixed;
+}
+
+body.is-holiday-newyear .site-header {
+  background: linear-gradient(180deg, rgba(20, 22, 40, 0.95), rgba(14, 16, 27, 0.9));
+  border-bottom: 1px solid rgba(253, 230, 138, 0.28);
+  box-shadow: 0 1px 0 rgba(167, 139, 250, 0.16), 0 8px 28px rgba(0, 0, 0, 0.45);
+}
+
+body.is-holiday-newyear .site-title.has-holiday-ornament {
+  background:
+    radial-gradient(ellipse 70% 80% at 50% 10%, rgba(253, 230, 138, 0.2), transparent 72%),
+    radial-gradient(ellipse 60% 70% at 80% 30%, rgba(167, 139, 250, 0.14), transparent 72%);
+}
+
+body.is-holiday-newyear .site-title.has-holiday-ornament a {
+  background-image: linear-gradient(110deg, #fffbeb 0%, #fde68a 30%, #ffffff 50%, #f59e0b 72%, #fffbeb 100%);
+  filter: drop-shadow(0 0 12px rgba(253, 230, 138, 0.42)) drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6));
+}
+
+body.is-holiday-newyear .vod-card:hover {
+  border-color: rgba(253, 230, 138, 0.42);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5), 0 0 20px rgba(246, 211, 101, 0.13);
+}
+
+body.is-holiday-newyear .vod-card.is-selected {
+  border-color: rgba(253, 230, 138, 0.65);
+  box-shadow: 0 0 0 1px rgba(253, 230, 138, 0.28), 0 12px 30px rgba(0, 0, 0, 0.52);
+}
+
 body.is-holiday-newyear .chat-sidebar::after,
 body.is-holiday-newyear .legal-card::after,
-body.is-holiday-valentines .chat-sidebar::after,
-body.is-holiday-valentines .legal-card::after,
-body.is-holiday-stpatricks .chat-sidebar::after,
-body.is-holiday-stpatricks .legal-card::after,
-body.is-holiday-summer .chat-sidebar::after,
-body.is-holiday-summer .legal-card::after,
-body.is-holiday-july4 .chat-sidebar::after,
-body.is-holiday-july4 .legal-card::after,
-body.is-holiday-halloween .chat-sidebar::after,
-body.is-holiday-halloween .legal-card::after {
+body.is-holiday-newyear .yt-playlists-panel::after {
   content: "";
   position: absolute;
-  left: 12px;
-  right: 12px;
+  left: 10px;
+  right: 10px;
   top: 0;
   height: 2px;
   border-radius: 2px;
   pointer-events: none;
   z-index: 8;
+  background: linear-gradient(90deg, transparent, #fde68a 30%, #fffbeb 50%, #c4b5fd 72%, transparent);
+  box-shadow: 0 0 10px rgba(253, 230, 138, 0.5);
 }
 
-body.is-holiday-newyear .chat-sidebar::after,
-body.is-holiday-newyear .legal-card::after {
-  background: linear-gradient(90deg, transparent, rgba(253, 230, 138, 0.7), rgba(196, 181, 253, 0.55), transparent);
+body.is-holiday-newyear .archive-footer {
+  border-top-color: rgba(253, 230, 138, 0.22);
+  background: linear-gradient(180deg, transparent, rgba(246, 211, 101, 0.06));
+}
+
+/* 3. VALENTINE'S DAY — Velvet Rose & Neon Blush (Feb 14) */
+body.is-holiday-valentines {
+  --bg-canvas: #191118;
+  --bg-surface: #231721;
+  --bg-elevated: #2e1e2b;
+  --bg-hover: #382534;
+  --border-subtle: rgba(251, 113, 133, 0.16);
+  --border-hover: rgba(251, 113, 133, 0.38);
+  --holiday-accent: #fb7185;
+  --holiday-accent-2: #f472b6;
+  --holiday-glow: rgba(251, 113, 133, 0.18);
+  background-image:
+    radial-gradient(ellipse 85% 44% at 50% -8%, rgba(244, 63, 94, 0.22), transparent 68%),
+    radial-gradient(ellipse 55% 36% at 12% 14%, rgba(236, 72, 153, 0.16), transparent 68%),
+    radial-gradient(ellipse 55% 34% at 88% 12%, rgba(251, 113, 133, 0.14), transparent 68%);
+  background-attachment: fixed;
+}
+
+body.is-holiday-valentines .site-header {
+  background: linear-gradient(180deg, rgba(38, 20, 34, 0.94), rgba(25, 17, 24, 0.9));
+  border-bottom-color: rgba(251, 113, 133, 0.3);
+  box-shadow: 0 4px 26px rgba(136, 19, 55, 0.26);
+}
+
+body.is-holiday-valentines .site-title.has-holiday-ornament {
+  background:
+    radial-gradient(ellipse 68% 80% at 35% 15%, rgba(251, 113, 133, 0.22), transparent 72%),
+    radial-gradient(ellipse 60% 75% at 75% 20%, rgba(244, 114, 182, 0.18), transparent 72%);
+}
+
+body.is-holiday-valentines .site-title.has-holiday-ornament a {
+  background-image: linear-gradient(110deg, #fff1f2 0%, #fda4af 30%, #ffffff 50%, #f472b6 72%, #fff1f2 100%);
+  filter: drop-shadow(0 0 12px rgba(251, 113, 133, 0.45)) drop-shadow(0 1px 2px rgba(0, 0, 0, 0.55));
+}
+
+body.is-holiday-valentines .vod-card:hover {
+  border-color: rgba(251, 113, 133, 0.45);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48), 0 0 20px rgba(244, 63, 94, 0.16);
+}
+
+body.is-holiday-valentines .vod-card.is-selected {
+  border-color: rgba(251, 113, 133, 0.7);
+  box-shadow: 0 0 0 1px rgba(251, 113, 133, 0.3), 0 12px 28px rgba(0, 0, 0, 0.5);
 }
 
 body.is-holiday-valentines .chat-sidebar::after,
-body.is-holiday-valentines .legal-card::after {
-  background: linear-gradient(90deg, transparent, rgba(251, 113, 133, 0.72), rgba(251, 207, 232, 0.65), transparent);
+body.is-holiday-valentines .legal-card::after,
+body.is-holiday-valentines .yt-playlists-panel::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  top: 0;
+  height: 2px;
+  border-radius: 2px;
+  pointer-events: none;
+  z-index: 8;
+  background: linear-gradient(90deg, transparent, #fb7185 32%, #fbcfe8 52%, #f472b6 72%, transparent);
+  box-shadow: 0 0 10px rgba(251, 113, 133, 0.55);
+}
+
+body.is-holiday-valentines .archive-footer {
+  border-top-color: rgba(251, 113, 133, 0.24);
+  background: linear-gradient(180deg, transparent, rgba(244, 63, 94, 0.08));
+}
+
+/* 4. ST. PATRICK'S DAY — Emerald Velvet & Celtic Gold (Mar 17) */
+body.is-holiday-stpatricks {
+  --bg-canvas: #0e1914;
+  --bg-surface: #14241d;
+  --bg-elevated: #1c3127;
+  --bg-hover: #233d31;
+  --border-subtle: rgba(52, 211, 153, 0.16);
+  --border-hover: rgba(251, 191, 36, 0.36);
+  --holiday-accent: #34d399;
+  --holiday-accent-2: #fbbf24;
+  --holiday-glow: rgba(16, 185, 129, 0.18);
+  background-image:
+    radial-gradient(ellipse 88% 44% at 50% -8%, rgba(16, 185, 129, 0.24), transparent 68%),
+    radial-gradient(ellipse 52% 34% at 15% 12%, rgba(5, 150, 105, 0.18), transparent 68%),
+    radial-gradient(ellipse 52% 32% at 86% 10%, rgba(251, 191, 36, 0.13), transparent 68%);
+  background-attachment: fixed;
+}
+
+body.is-holiday-stpatricks .site-header {
+  background: linear-gradient(180deg, rgba(16, 36, 27, 0.95), rgba(14, 25, 20, 0.9));
+  border-bottom-color: rgba(52, 211, 153, 0.3);
+  box-shadow: 0 4px 26px rgba(6, 78, 59, 0.32);
+}
+
+body.is-holiday-stpatricks .site-title.has-holiday-ornament {
+  background:
+    radial-gradient(ellipse 68% 80% at 30% 15%, rgba(52, 211, 153, 0.22), transparent 72%),
+    radial-gradient(ellipse 60% 75% at 75% 20%, rgba(251, 191, 36, 0.18), transparent 72%);
+}
+
+body.is-holiday-stpatricks .site-title.has-holiday-ornament a {
+  background-image: linear-gradient(110deg, #ecfdf5 0%, #6ee7b7 30%, #fef3c7 52%, #fbbf24 72%, #ecfdf5 100%);
+  filter: drop-shadow(0 0 12px rgba(52, 211, 153, 0.42)) drop-shadow(0 1px 2px rgba(0, 0, 0, 0.55));
+}
+
+body.is-holiday-stpatricks .vod-card:hover {
+  border-color: rgba(52, 211, 153, 0.46);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48), 0 0 20px rgba(16, 185, 129, 0.16);
+}
+
+body.is-holiday-stpatricks .vod-card.is-selected {
+  border-color: rgba(251, 191, 36, 0.62);
+  box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.32), 0 12px 28px rgba(0, 0, 0, 0.5);
 }
 
 body.is-holiday-stpatricks .chat-sidebar::after,
-body.is-holiday-stpatricks .legal-card::after {
-  background: linear-gradient(90deg, transparent, rgba(52, 211, 153, 0.75), rgba(253, 230, 138, 0.55), transparent);
+body.is-holiday-stpatricks .legal-card::after,
+body.is-holiday-stpatricks .yt-playlists-panel::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  top: 0;
+  height: 2px;
+  border-radius: 2px;
+  pointer-events: none;
+  z-index: 8;
+  background: linear-gradient(90deg, transparent, #34d399 30%, #fde68a 52%, #10b981 74%, transparent);
+  box-shadow: 0 0 10px rgba(52, 211, 153, 0.55);
+}
+
+body.is-holiday-stpatricks .archive-footer {
+  border-top-color: rgba(52, 211, 153, 0.24);
+  background: linear-gradient(180deg, transparent, rgba(16, 185, 129, 0.08));
+}
+
+/* 5. SUMMER — Twilight Ocean & Golden Hour Sunset (Jun 21 - Aug 31) */
+body.is-holiday-summer {
+  --bg-canvas: #101824;
+  --bg-surface: #162232;
+  --bg-elevated: #1e2e42;
+  --bg-hover: #253952;
+  --border-subtle: rgba(125, 211, 252, 0.14);
+  --border-hover: rgba(251, 191, 36, 0.38);
+  --holiday-accent: #fbbf24;
+  --holiday-accent-2: #38bdf8;
+  --holiday-glow: rgba(251, 146, 60, 0.16);
+  background-image:
+    radial-gradient(ellipse 90% 42% at 50% -10%, rgba(251, 146, 60, 0.24), transparent 65%),
+    radial-gradient(ellipse 65% 36% at 20% 8%, rgba(251, 191, 36, 0.16), transparent 68%),
+    radial-gradient(ellipse 65% 42% at 84% 18%, rgba(14, 165, 233, 0.18), transparent 70%);
+  background-attachment: fixed;
+}
+
+body.is-holiday-summer .site-header {
+  background: linear-gradient(90deg, rgba(28, 30, 46, 0.94), rgba(22, 34, 50, 0.92) 55%, rgba(18, 36, 52, 0.94));
+  border-bottom-color: rgba(251, 191, 36, 0.28);
+  box-shadow: 0 4px 26px rgba(14, 165, 233, 0.14);
+}
+
+body.is-holiday-summer .site-title.has-holiday-ornament {
+  background:
+    radial-gradient(ellipse 68% 80% at 32% 14%, rgba(251, 191, 36, 0.24), transparent 72%),
+    radial-gradient(ellipse 64% 75% at 76% 22%, rgba(56, 189, 248, 0.18), transparent 72%);
+}
+
+body.is-holiday-summer .site-title.has-holiday-ornament a {
+  background-image: linear-gradient(110deg, #fffbeb 0%, #fcd34d 28%, #fb923c 52%, #7dd3fc 76%, #fffbeb 100%);
+  filter: drop-shadow(0 0 12px rgba(251, 191, 36, 0.42)) drop-shadow(0 1px 2px rgba(0, 0, 0, 0.55));
+}
+
+body.is-holiday-summer .vod-card:hover {
+  border-color: rgba(251, 191, 36, 0.42);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48), 0 0 20px rgba(56, 189, 248, 0.14);
+}
+
+body.is-holiday-summer .vod-card.is-selected {
+  border-color: rgba(56, 189, 248, 0.65);
+  box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.26), 0 12px 28px rgba(0, 0, 0, 0.5);
 }
 
 body.is-holiday-summer .chat-sidebar::after,
-body.is-holiday-summer .legal-card::after {
-  background: linear-gradient(90deg, transparent, rgba(251, 191, 36, 0.68), rgba(125, 211, 252, 0.55), transparent);
+body.is-holiday-summer .legal-card::after,
+body.is-holiday-summer .yt-playlists-panel::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  top: 0;
+  height: 2px;
+  border-radius: 2px;
+  pointer-events: none;
+  z-index: 8;
+  background: linear-gradient(90deg, transparent, #fb923c 26%, #fde68a 50%, #38bdf8 76%, transparent);
+  box-shadow: 0 0 10px rgba(251, 191, 36, 0.48);
+}
+
+body.is-holiday-summer .archive-footer {
+  border-top-color: rgba(125, 211, 252, 0.22);
+  background: linear-gradient(180deg, transparent, rgba(14, 165, 233, 0.08));
+}
+
+/* 6. 4TH OF JULY — Star-Spangled Midnight (Jul 4) */
+body.is-holiday-july4 {
+  --bg-canvas: #0d1322;
+  --bg-surface: #141d33;
+  --bg-elevated: #1c2845;
+  --bg-hover: #243357;
+  --border-subtle: rgba(147, 197, 253, 0.15);
+  --border-hover: rgba(96, 165, 250, 0.4);
+  --holiday-accent: #60a5fa;
+  --holiday-accent-2: #f87171;
+  --holiday-glow: rgba(59, 130, 246, 0.18);
+  background-image:
+    radial-gradient(ellipse 75% 42% at 22% -6%, rgba(239, 68, 68, 0.2), transparent 66%),
+    radial-gradient(ellipse 75% 44% at 78% -6%, rgba(59, 130, 246, 0.24), transparent 66%),
+    radial-gradient(ellipse 60% 30% at 50% 6%, rgba(248, 250, 252, 0.08), transparent 65%);
+  background-attachment: fixed;
+}
+
+body.is-holiday-july4 .site-header {
+  background: linear-gradient(90deg, rgba(34, 18, 30, 0.94), rgba(18, 26, 48, 0.94) 50%, rgba(16, 28, 54, 0.94));
+  border-bottom: 2px solid transparent;
+  border-image: linear-gradient(90deg, rgba(239, 68, 68, 0.72), rgba(248, 250, 252, 0.65) 50%, rgba(59, 130, 246, 0.78)) 1;
+  box-shadow: 0 4px 26px rgba(0, 0, 0, 0.45);
+}
+
+body.is-holiday-july4 .site-title.has-holiday-ornament {
+  background:
+    radial-gradient(ellipse 65% 80% at 25% 15%, rgba(248, 113, 113, 0.2), transparent 72%),
+    radial-gradient(ellipse 65% 80% at 78% 15%, rgba(96, 165, 250, 0.22), transparent 72%);
+}
+
+body.is-holiday-july4 .site-title.has-holiday-ornament a {
+  background-image: linear-gradient(110deg, #fca5a5 0%, #ffffff 36%, #93c5fd 68%, #ffffff 88%, #fca5a5 100%);
+  filter: drop-shadow(0 0 11px rgba(147, 197, 253, 0.42)) drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6));
+}
+
+body.is-holiday-july4 .vod-card:hover {
+  border-color: rgba(96, 165, 250, 0.48);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5), 0 0 20px rgba(59, 130, 246, 0.16);
+}
+
+body.is-holiday-july4 .vod-card.is-selected {
+  border-color: rgba(248, 113, 113, 0.65);
+  box-shadow: 0 0 0 1px rgba(96, 165, 250, 0.35), 0 12px 28px rgba(0, 0, 0, 0.52);
 }
 
 body.is-holiday-july4 .chat-sidebar::after,
-body.is-holiday-july4 .legal-card::after {
-  background: linear-gradient(90deg, transparent, rgba(248, 113, 113, 0.75) 28%, rgba(248, 250, 252, 0.72) 50%, rgba(96, 165, 250, 0.78) 72%, transparent);
+body.is-holiday-july4 .legal-card::after,
+body.is-holiday-july4 .yt-playlists-panel::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  top: 0;
+  height: 2px;
+  border-radius: 2px;
+  pointer-events: none;
+  z-index: 8;
+  background: linear-gradient(90deg, transparent, #ef4444 26%, #f8fafc 50%, #3b82f6 74%, transparent);
+  box-shadow: 0 0 10px rgba(96, 165, 250, 0.5);
+}
+
+body.is-holiday-july4 .archive-footer {
+  border-top-color: rgba(147, 197, 253, 0.22);
+  background: linear-gradient(180deg, transparent, rgba(59, 130, 246, 0.08));
+}
+
+/* 7. HALLOWEEN — Haunted Violet & Pumpkin Ember (Oct 31) */
+body.is-holiday-halloween {
+  --bg-canvas: #130f1a;
+  --bg-surface: #1b1526;
+  --bg-elevated: #251d34;
+  --bg-hover: #2f2542;
+  --border-subtle: rgba(251, 146, 60, 0.16);
+  --border-hover: rgba(251, 146, 60, 0.42);
+  --holiday-accent: #fb923c;
+  --holiday-accent-2: #a855f7;
+  --holiday-glow: rgba(249, 115, 22, 0.18);
+  background-image:
+    radial-gradient(ellipse 85% 44% at 50% -8%, rgba(249, 115, 22, 0.22), transparent 66%),
+    radial-gradient(ellipse 60% 38% at 14% 12%, rgba(168, 85, 247, 0.22), transparent 68%),
+    radial-gradient(ellipse 55% 36% at 88% 16%, rgba(234, 88, 12, 0.15), transparent 68%);
+  background-attachment: fixed;
+}
+
+body.is-holiday-halloween .site-header {
+  background: linear-gradient(180deg, rgba(30, 19, 42, 0.95), rgba(19, 15, 26, 0.9));
+  border-bottom-color: rgba(251, 146, 60, 0.32);
+  box-shadow: 0 4px 28px rgba(124, 58, 237, 0.22);
+}
+
+body.is-holiday-halloween .site-title.has-holiday-ornament {
+  background:
+    radial-gradient(ellipse 68% 80% at 32% 15%, rgba(251, 146, 60, 0.24), transparent 72%),
+    radial-gradient(ellipse 62% 75% at 75% 20%, rgba(168, 85, 247, 0.22), transparent 72%);
+}
+
+body.is-holiday-halloween .site-title.has-holiday-ornament a {
+  background-image: linear-gradient(110deg, #fff7ed 0%, #fb923c 32%, #f3e8ff 54%, #c084fc 76%, #fff7ed 100%);
+  filter: drop-shadow(0 0 12px rgba(251, 146, 60, 0.45)) drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6));
+}
+
+body.is-holiday-halloween .vod-card:hover {
+  border-color: rgba(251, 146, 60, 0.48);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55), 0 0 22px rgba(249, 115, 22, 0.16);
+}
+
+body.is-holiday-halloween .vod-card.is-selected {
+  border-color: rgba(192, 132, 252, 0.65);
+  box-shadow: 0 0 0 1px rgba(251, 146, 60, 0.3), 0 12px 30px rgba(0, 0, 0, 0.55);
 }
 
 body.is-holiday-halloween .chat-sidebar::after,
-body.is-holiday-halloween .legal-card::after {
-  background: linear-gradient(90deg, transparent, rgba(251, 146, 60, 0.78), rgba(192, 132, 252, 0.62), transparent);
+body.is-holiday-halloween .legal-card::after,
+body.is-holiday-halloween .yt-playlists-panel::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  top: 0;
+  height: 2px;
+  border-radius: 2px;
+  pointer-events: none;
+  z-index: 8;
+  background: linear-gradient(90deg, transparent, #fb923c 32%, #fde68a 50%, #a855f7 72%, transparent);
+  box-shadow: 0 0 10px rgba(251, 146, 60, 0.55);
 }
 
-/* Subtle corner cobweb accent on Halloween for chat & legal cards */
+/* Corner cobwebs on Halloween for chat, legal cards & playlists panel */
 body.is-holiday-halloween .chat-sidebar::before,
-body.is-holiday-halloween .legal-card::before {
+body.is-holiday-halloween .legal-card::before,
+body.is-holiday-halloween .yt-playlists-panel::before {
   content: "";
   position: absolute;
   top: 0;
   right: 0;
-  width: 68px;
-  height: 68px;
+  width: 72px;
+  height: 72px;
   pointer-events: none;
   z-index: 7;
-  opacity: 0.24;
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 80'%3E%3Cg fill='none' stroke='%23e2e8f0' stroke-width='1'%3E%3Cpath d='M80 0 L0 0 M80 0 L80 80 M80 0 L12 34 M80 0 L34 68 M80 0 L56 78 M80 0 L22 14'/%3E%3Cpath d='M60 0 Q58 14 48 18 Q44 28 32 30 Q26 42 16 44'/%3E%3Cpath d='M40 0 Q38 22 24 30 Q18 44 4 50'/%3E%3Cpath d='M70 0 Q68 8 64 10 Q62 16 56 18'/%3E%3C/g%3E%3C/svg%3E") no-repeat top right / contain;
+  opacity: 0.28;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 80'%3E%3Cg fill='none' stroke='%23e9d5ff' stroke-width='1.1'%3E%3Cpath d='M80 0 L0 0 M80 0 L80 80 M80 0 L12 34 M80 0 L34 68 M80 0 L56 78 M80 0 L22 14'/%3E%3Cpath d='M60 0 Q58 14 48 18 Q44 28 32 30 Q26 42 16 44'/%3E%3Cpath d='M40 0 Q38 22 24 30 Q18 44 4 50'/%3E%3Cpath d='M70 0 Q68 8 64 10 Q62 16 56 18'/%3E%3C/g%3E%3C/svg%3E") no-repeat top right / contain;
+}
+
+body.is-holiday-halloween .archive-footer {
+  border-top-color: rgba(251, 146, 60, 0.26);
+  background: linear-gradient(180deg, transparent, rgba(168, 85, 247, 0.1));
+}
+
+/* Title ornament animations */
+.title-holiday-art .h-twinkle {
+  animation: xmas-twinkle 2.4s ease-in-out infinite;
+  animation-delay: var(--d, 0s);
+}
+
+.title-holiday-art .h-pulse {
+  animation: xmas-halo-pulse 2.8s ease-in-out infinite;
+  animation-delay: var(--d, 0s);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .site-title.has-holiday-ornament a,
+  .title-holiday-art .h-twinkle,
+  .title-holiday-art .h-pulse {
+    animation: none;
+    opacity: 0.92;
+  }
 }
 
 .header-meta {

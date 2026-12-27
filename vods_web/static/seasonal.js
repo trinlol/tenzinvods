@@ -165,49 +165,127 @@
     });
   }
 
-  /* 2. Fireworks engine (shared by New Year & 4th of July with custom palettes) */
+  /* 2. Fireworks engine (shared by New Year & 4th of July with rising rockets + double-ring bursts) */
   function startFireworksEngine(reducedMotion, palettes) {
     if (reducedMotion) return () => {};
-    return runCanvasLoop(() => {
+    return runCanvasLoop((getDims) => {
+      const { w: initW, h: initH } = getDims();
+      const rockets = [];
       const sparks = [];
-      let nextBurstAt = performance.now() + 450;
+      const stars = Array.from({ length: initW < 700 ? 22 : 42 }, () => ({
+        x: Math.random() * initW,
+        y: Math.random() * Math.max(120, initH * 0.55),
+        r: 0.6 + Math.random() * 1.1,
+        phase: Math.random() * Math.PI * 2,
+        speed: 0.02 + Math.random() * 0.025,
+      }));
+      let nextLaunchAt = performance.now() + 300;
 
-      function spawnBurst(w, h) {
-        const cx = w * (0.08 + Math.random() * 0.84);
-        const cy = h * (0.08 + Math.random() * 0.42);
-        const pal = palettes[Math.floor(Math.random() * palettes.length)];
-        const count = 18 + Math.floor(Math.random() * 12);
+      function spawnBurst(cx, cy, pal) {
+        const count = 24 + Math.floor(Math.random() * 14);
         for (let i = 0; i < count; i += 1) {
-          const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.22;
-          const speed = 0.8 + Math.random() * 1.9;
+          const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.18;
+          const speed = 1.0 + Math.random() * 2.2;
           sparks.push({
             x: cx, y: cy, px: cx, py: cy,
             vx: Math.cos(angle) * speed,
             vy: Math.sin(angle) * speed,
             life: 1,
-            decay: 0.011 + Math.random() * 0.01,
+            decay: 0.01 + Math.random() * 0.009,
             color: pal[i % pal.length],
-            r: 1.0 + Math.random() * 1.1,
+            r: 1.1 + Math.random() * 1.1,
+            twinkle: Math.random() > 0.45,
+          });
+        }
+        // Inner core ring
+        const inner = 10;
+        for (let i = 0; i < inner; i += 1) {
+          const angle = (Math.PI * 2 * i) / inner;
+          const speed = 0.55 + Math.random() * 0.45;
+          sparks.push({
+            x: cx, y: cy, px: cx, py: cy,
+            vx: Math.cos(angle) * speed,
+            vy: Math.sin(angle) * speed,
+            life: 0.85,
+            decay: 0.014,
+            color: '#ffffff',
+            r: 0.9,
+            twinkle: true,
           });
         }
       }
 
+      function launchRocket(w, h) {
+        const x = w * (0.1 + Math.random() * 0.8);
+        const targetY = h * (0.09 + Math.random() * 0.34);
+        const pal = palettes[Math.floor(Math.random() * palettes.length)];
+        rockets.push({
+          x,
+          y: h * (0.55 + Math.random() * 0.35),
+          px: x,
+          py: h * 0.85,
+          vx: (Math.random() - 0.5) * 0.45,
+          vy: -(4.2 + Math.random() * 2.1),
+          targetY,
+          pal,
+          color: pal[0],
+        });
+      }
+
       return ({ w, h, ctx }, dt, now) => {
-        if (now >= nextBurstAt && sparks.length < 140) {
-          spawnBurst(w, h);
-          nextBurstAt = now + 1350 + Math.random() * 1750;
+        if (now >= nextLaunchAt && rockets.length < 3 && sparks.length < 180) {
+          launchRocket(w, h);
+          nextLaunchAt = now + 1150 + Math.random() * 1650;
         }
         ctx.clearRect(0, 0, w, h);
+
+        // Subtle twinkling night stars
+        for (let i = 0; i < stars.length; i += 1) {
+          const st = stars[i];
+          st.phase += st.speed * dt;
+          const a = 0.08 + 0.18 * (0.5 + 0.5 * Math.sin(st.phase));
+          ctx.fillStyle = `rgba(255, 250, 235, ${a.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(st.x % Math.max(1, w), st.y % Math.max(1, h * 0.6), st.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Rising rockets
+        for (let i = rockets.length - 1; i >= 0; i -= 1) {
+          const r = rockets[i];
+          r.px = r.x;
+          r.py = r.y;
+          r.x += r.vx * dt;
+          r.y += r.vy * dt;
+          r.vy += 0.03 * dt;
+          ctx.save();
+          ctx.globalAlpha = 0.48;
+          ctx.strokeStyle = r.color;
+          ctx.lineWidth = 1.6;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(r.px, r.py);
+          ctx.lineTo(r.x, r.y);
+          ctx.stroke();
+          ctx.restore();
+          if (r.y <= r.targetY || r.vy >= -0.4) {
+            spawnBurst(r.x, r.y, r.pal);
+            rockets.splice(i, 1);
+          }
+        }
+
+        // Bursts
         for (let i = sparks.length - 1; i >= 0; i -= 1) {
           const s = sparks[i];
           s.px = s.x; s.py = s.y;
           s.x += s.vx * dt;
           s.y += s.vy * dt;
-          s.vx *= Math.pow(0.965, dt);
-          s.vy = s.vy * Math.pow(0.965, dt) + 0.022 * dt;
+          s.vx *= Math.pow(0.964, dt);
+          s.vy = s.vy * Math.pow(0.964, dt) + 0.024 * dt;
           s.life -= s.decay * dt;
           if (s.life <= 0) { sparks.splice(i, 1); continue; }
-          const alpha = Math.max(0, Math.min(1, s.life * 0.55));
+          const flicker = s.twinkle ? (0.65 + 0.35 * Math.sin(now * 0.025 + i)) : 1;
+          const alpha = Math.max(0, Math.min(1, s.life * 0.62 * flicker));
           ctx.save();
           ctx.globalAlpha = alpha;
           ctx.strokeStyle = s.color;
@@ -591,6 +669,113 @@
     titleEl.appendChild(sparkles);
   }
 
+  function mountHolidayTitleOrnament(mode) {
+    const titleEl = document.querySelector('.site-title');
+    if (!titleEl || titleEl.querySelector('.title-holiday-art')) return;
+
+    let svgBody = '';
+    if (mode === 'newyear') {
+      // Art Deco champagne gold starburst arch + twinkling diamond stars
+      svgBody =
+        '<path d="M6 17 Q 130 2, 254 17" fill="none" stroke="rgba(253,230,138,0.45)" stroke-width="1.2" />' +
+        '<path d="M24 19 Q 130 7, 236 19" fill="none" stroke="rgba(196,181,253,0.3)" stroke-width="0.9" stroke-dasharray="3 4" />' +
+        '<g class="h-twinkle" style="--d:0s" fill="#fde68a">' +
+        '  <polygon points="130,1 132.4,7.4 139,9.5 132.4,11.6 130,18 127.6,11.6 121,9.5 127.6,7.4" />' +
+        '</g>' +
+        '<circle class="h-pulse" style="--d:0.2s" cx="130" cy="9.5" r="9" fill="rgba(253,230,138,0.28)" />' +
+        '<polygon class="h-twinkle" style="--d:0.5s" fill="#fffbeb" points="52,9 53.6,12.8 57.5,14 53.6,15.2 52,19 50.4,15.2 46.5,14 50.4,12.8" />' +
+        '<polygon class="h-twinkle" style="--d:1.1s" fill="#c4b5fd" points="208,9 209.6,12.8 213.5,14 209.6,15.2 208,19 206.4,15.2 202.5,14 206.4,12.8" />' +
+        '<circle class="h-twinkle" style="--d:0.8s" cx="92" cy="10" r="1.7" fill="#fde68a" />' +
+        '<circle class="h-twinkle" style="--d:1.4s" cx="168" cy="10" r="1.7" fill="#fde68a" />' +
+        '<circle class="h-twinkle" style="--d:0.3s" cx="18" cy="16" r="1.4" fill="#c4b5fd" />' +
+        '<circle class="h-twinkle" style="--d:1.6s" cx="242" cy="16" r="1.4" fill="#c4b5fd" />';
+    } else if (mode === 'valentines') {
+      // Intertwined velvet rose vine + glowing ruby & blush hearts
+      svgBody =
+        '<path d="M6 16 Q 68 6, 130 13 T 254 16" fill="none" stroke="rgba(244,114,182,0.45)" stroke-width="1.3" />' +
+        '<ellipse cx="44" cy="11" rx="4.5" ry="2" fill="#be185d" opacity="0.65" transform="rotate(-18 44 11)" />' +
+        '<ellipse cx="216" cy="11" rx="4.5" ry="2" fill="#be185d" opacity="0.65" transform="rotate(18 216 11)" />' +
+        '<g class="h-pulse" style="--d:0s">' +
+        '  <path d="M130 16 C122 10 123 4 127.5 5.5 C129 6 130 7.6 130 7.6 C130 7.6 131 6 132.5 5.5 C137 4 138 10 130 16 Z" fill="#fb7185" />' +
+        '</g>' +
+        '<path class="h-twinkle" style="--d:0.5s" d="M72 14 C67 10 68 6 70.5 7 C71.5 7.4 72 8.4 72 8.4 C72 8.4 72.5 7.4 73.5 7 C76 6 77 10 72 14 Z" fill="#fda4af" />' +
+        '<path class="h-twinkle" style="--d:1.1s" d="M188 14 C183 10 184 6 186.5 7 C187.5 7.4 188 8.4 188 8.4 C188 8.4 188.5 7.4 189.5 7 C192 6 193 10 188 14 Z" fill="#f472b6" />' +
+        '<circle class="h-twinkle" style="--d:0.8s" cx="22" cy="15" r="1.6" fill="#fbcfe8" />' +
+        '<circle class="h-twinkle" style="--d:1.4s" cx="238" cy="15" r="1.6" fill="#fbcfe8" />';
+    } else if (mode === 'stpatricks') {
+      // Celtic gold filigree arc + emerald shamrock clusters
+      const shamrock = (cx, cy, s, delay) =>
+        `<g class="h-twinkle" style="--d:${delay}" transform="translate(${cx} ${cy}) scale(${s})">` +
+        '<circle cx="0" cy="-3.2" r="2.8" fill="#10b981" />' +
+        '<circle cx="-2.9" cy="1.2" r="2.8" fill="#34d399" />' +
+        '<circle cx="2.9" cy="1.2" r="2.8" fill="#10b981" />' +
+        '<path d="M0 1.5 Q 1 5.5 3 6.8" fill="none" stroke="#34d399" stroke-width="1.2" stroke-linecap="round" />' +
+        '</g>';
+      svgBody =
+        '<path d="M6 16 Q 68 6, 130 12 T 254 16" fill="none" stroke="rgba(251,191,36,0.52)" stroke-width="1.35" />' +
+        '<path d="M14 17 Q 72 10, 130 14 T 246 17" fill="none" stroke="rgba(52,211,153,0.42)" stroke-width="1" />' +
+        shamrock(130, 10, 1.05, '0s') +
+        shamrock(60, 11, 0.82, '0.6s') +
+        shamrock(200, 11, 0.82, '1.2s') +
+        '<circle class="h-pulse" style="--d:0.3s" cx="95" cy="11" r="2.1" fill="#fbbf24" />' +
+        '<circle class="h-pulse" style="--d:0.9s" cx="165" cy="11" r="2.1" fill="#fbbf24" />' +
+        '<circle class="h-twinkle" style="--d:1.4s" cx="24" cy="15" r="1.6" fill="#fde68a" />' +
+        '<circle class="h-twinkle" style="--d:0.5s" cx="236" cy="15" r="1.6" fill="#fde68a" />';
+    } else if (mode === 'summer') {
+      // Golden-hour retro sunset crown + ocean wave shimmer
+      svgBody =
+        '<defs><linearGradient id="sumSun" x1="0" y1="0" x2="0" y2="1">' +
+        '<stop offset="0%" stop-color="#fde68a"/><stop offset="55%" stop-color="#fb923c"/><stop offset="100%" stop-color="#f43f5e"/>' +
+        '</linearGradient></defs>' +
+        '<path d="M114 15 A 16 14 0 0 1 146 15 Z" fill="url(#sumSun)" opacity="0.88" />' +
+        '<line x1="115" y1="12" x2="145" y2="12" stroke="#101824" stroke-width="1.1" opacity="0.6" />' +
+        '<line x1="118" y1="9" x2="142" y2="9" stroke="#101824" stroke-width="0.9" opacity="0.5" />' +
+        '<g class="h-pulse" style="--d:0s" stroke="#fde68a" stroke-width="1.2" stroke-linecap="round">' +
+        '  <line x1="130" y1="0" x2="130" y2="3" />' +
+        '  <line x1="108" y1="5" x2="112" y2="7.5" />' +
+        '  <line x1="152" y1="5" x2="148" y2="7.5" />' +
+        '</g>' +
+        '<path d="M6 17 Q 45 13, 84 16 T 162 16 T 254 17" fill="none" stroke="rgba(56,189,248,0.55)" stroke-width="1.35" />' +
+        '<circle class="h-twinkle" style="--d:0.4s" cx="46" cy="12" r="1.6" fill="#fde68a" />' +
+        '<circle class="h-twinkle" style="--d:1.1s" cx="214" cy="12" r="1.6" fill="#7dd3fc" />';
+    } else if (mode === 'july4') {
+      // Patriotic bunting swoops + crisp crimson/white/blue stars
+      const star = (cx, cy, fill, delay) =>
+        `<polygon class="h-twinkle" style="--d:${delay}" fill="${fill}" points="${cx},${cy - 4.5} ${cx + 1.3},${cy - 1.3} ${cx + 4.5},${cy - 1} ${cx + 2},${cy + 1.2} ${cx + 2.8},${cy + 4.4} ${cx},${cy + 2.6} ${cx - 2.8},${cy + 4.4} ${cx - 2},${cy + 1.2} ${cx - 4.5},${cy - 1} ${cx - 1.3},${cy - 1.3}" />`;
+      svgBody =
+        '<path d="M6 14 Q 68 20, 130 12 Q 192 20, 254 14" fill="none" stroke="rgba(248,113,113,0.62)" stroke-width="1.5" />' +
+        '<path d="M6 16 Q 68 22, 130 14 Q 192 22, 254 16" fill="none" stroke="rgba(96,165,250,0.65)" stroke-width="1.3" />' +
+        star(130, 10, '#ffffff', '0s') +
+        star(64, 15, '#f87171', '0.5s') +
+        star(196, 15, '#60a5fa', '1.0s') +
+        star(22, 13, '#60a5fa', '0.8s') +
+        star(238, 13, '#f87171', '1.3s');
+    } else if (mode === 'halloween') {
+      // Gnarled haunted branch + harvest crescent moon + little spider on thread
+      svgBody =
+        '<path d="M6 15 Q 52 9, 98 13 Q 156 17, 212 10 Q 234 8, 254 14" fill="none" stroke="rgba(192,132,252,0.45)" stroke-width="1.5" stroke-linecap="round" />' +
+        '<path d="M72 11 L 64 5 M 184 12 L 194 5" fill="none" stroke="rgba(192,132,252,0.4)" stroke-width="1.1" stroke-linecap="round" />' +
+        '<g class="h-pulse" style="--d:0s">' +
+        '  <path d="M133 3 A 6.5 6.5 0 1 0 133 15 A 4.8 4.8 0 1 1 133 3 Z" fill="#fb923c" />' +
+        '</g>' +
+        '<line x1="216" y1="10" x2="216" y2="22" stroke="rgba(226,232,240,0.42)" stroke-width="0.7" />' +
+        '<g transform="translate(216 23)">' +
+        '  <circle cx="0" cy="0" r="2.2" fill="#e9d5ff" />' +
+        '  <path d="M-4 -1 L 4 1 M -4 1 L 4 -1 M -3.5 -2.2 L 3.5 2.2" stroke="#e9d5ff" stroke-width="0.75" />' +
+        '</g>' +
+        '<circle class="h-twinkle" style="--d:0.6s" cx="44" cy="11" r="1.7" fill="#fb923c" />' +
+        '<circle class="h-twinkle" style="--d:1.2s" cx="168" cy="13" r="1.5" fill="#c084fc" />';
+    }
+
+    if (!svgBody) return;
+    titleEl.classList.add('has-holiday-ornament');
+    const wrap = document.createElement('span');
+    wrap.className = 'title-holiday-art';
+    wrap.setAttribute('aria-hidden', 'true');
+    wrap.innerHTML = `<svg viewBox="0 0 260 28" preserveAspectRatio="none" focusable="false">${svgBody}</svg>`;
+    titleEl.appendChild(wrap);
+  }
+
   function init() {
     const mode = detectHolidayMode();
     if (!mode || !THEME_CLASSES[mode]) return;
@@ -602,6 +787,8 @@
     document.body.classList.add(THEME_CLASSES[mode]);
     if (mode === 'christmas') {
       mountChristmasTitleLights();
+    } else {
+      mountHolidayTitleOrnament(mode);
     }
     startEngineForMode(mode, reducedMotion);
   }
