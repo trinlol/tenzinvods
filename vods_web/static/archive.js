@@ -648,15 +648,8 @@
     el.deckDuration.textContent = formatTimecode(vod.duration_sec);
 
     const vodSizePill = document.getElementById('vod-size-pill');
-    const vodSizeText = document.getElementById('vod-size-text');
-    if (vodSizePill && vodSizeText) {
-      const fsize = Number(vod.file_size_bytes) || 0;
-      if (fsize > 0) {
-        vodSizeText.textContent = formatFileSize(fsize);
-        vodSizePill.hidden = false;
-      } else {
-        vodSizePill.hidden = true;
-      }
+    if (vodSizePill) {
+      vodSizePill.hidden = true;
     }
 
     const vodDeckChapters = document.getElementById('vod-deck-chapters');
@@ -2408,7 +2401,6 @@
               }
               return `<span class="vod-game">${escapeHtml(vod.game || 'Stream')}</span>`;
             })()}
-            ${Number(vod.file_size_bytes) > 0 ? `<span class="vod-file-size">${formatFileSize(vod.file_size_bytes)}</span>` : ''}
           </div>
           ${cardLinksHtml}
         </div>
