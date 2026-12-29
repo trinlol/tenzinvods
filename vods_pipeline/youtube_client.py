@@ -224,13 +224,13 @@ def format_youtube_title(
 
 
 def format_chapter_timestamp(seconds: float) -> str:
-    """Format seconds for YouTube Video Chapters (MM:SS under 1h, H:MM:SS at >=1h)."""
+    """Format seconds for YouTube Video Chapters (M:SS under 1h, H:MM:SS at >=1h)."""
     total = max(0, int(round(seconds)))
     hours, rem = divmod(total, 3600)
     minutes, secs = divmod(rem, 60)
     if hours > 0:
         return f"{hours}:{minutes:02d}:{secs:02d}"
-    return f"{minutes:02d}:{secs:02d}"
+    return f"{minutes}:{secs:02d}"
 
 
 def clip_chapters_to_part(
@@ -378,23 +378,14 @@ def build_youtube_description(
     if chapter_entries:
         lines.append("")
         lines.append("Chapters:")
-        for idx, (s_val, e_val, ch_title) in enumerate(chapter_entries):
+        for s_val, _e_val, ch_title in chapter_entries:
             s_str = format_chapter_timestamp(s_val)
-            disp_end = (
-                max(s_val, e_val - 1.0)
-                if idx < len(chapter_entries) - 1 and (e_val - s_val) >= 2.0
-                else e_val
-            )
-            e_str = format_chapter_timestamp(disp_end)
-            lines.append(f"{s_str} {ch_title} ({s_str} - {e_str})")
-    elif part_index == 1 and intro_end_sec > 5:
+            lines.append(f"{s_str} {ch_title}")
+    elif intro_ts >= 10.0:
         lines.append("")
-        lines.append("Timestamps:")
-        if intro_ts > 5:
-            lines.append(f"{format_timecode(0)} Intro")
-            lines.append(f"{format_timecode(intro_ts)} Stream starts")
-        else:
-            lines.append(f"{format_timecode(0)} Stream starts")
+        lines.append("Chapters:")
+        lines.append(f"{format_chapter_timestamp(0)} Intro")
+        lines.append(f"{format_chapter_timestamp(intro_ts)} Stream starts")
     return "\n".join(lines)
 
 
@@ -972,6 +963,30 @@ class YouTubeClient:
             body={"id": vid, "snippet": snippet},
         ).execute()
         logger.info("Updated YouTube video %s title -> %s", vid, clean_title)
+        return True
+
+    def update_video_description(self, video_id: str, new_description: str) -> bool:
+        """Update snippet.description of an existing YouTube video while preserving title/category."""
+        vid = str(video_id or "").strip()
+        if not vid:
+            return False
+        service = self._get_service()
+        resp = service.videos().list(part="snippet", id=vid).execute()
+        items = (resp or {}).get("items") or []
+        if not items:
+            return False
+        snippet = dict(items[0].get("snippet") or {})
+        clean_desc = str(new_description or "")[:5000]
+        if snippet.get("description") == clean_desc:
+            return False
+        snippet["description"] = clean_desc
+        if not snippet.get("categoryId"):
+            snippet["categoryId"] = "20"
+        service.videos().update(
+            part="snippet",
+            body={"id": vid, "snippet": snippet},
+        ).execute()
+        logger.info("Updated YouTube video %s description (%d chars)", vid, len(clean_desc))
         return True
 
     def fetch_global_block_statuses(

@@ -165,7 +165,9 @@ class PipelineWorker:
         self._vod_lock = threading.Lock()
         self._stop_event = threading.Event()
         self.r2_uploader = r2_uploader
-        if self.r2_uploader is None and settings.r2_enabled:
+        if settings.b2_uploads_paused:
+            logger.info("Backblaze/S3 HLS uploads are paused (PAUSE_B2_UPLOADS=true); running YouTube-only")
+        elif self.r2_uploader is None and settings.r2_enabled:
             self.r2_uploader = R2HlsUploader(
                 account_id=settings.r2_account_id,
                 endpoint_url=settings.effective_s3_endpoint,
@@ -463,7 +465,7 @@ class PipelineWorker:
                     )
                     intro_end_sec = 0.0
 
-            if self.r2_uploader is not None and not vod.get("hls_url"):
+            if self.r2_uploader is not None and not self.settings.b2_uploads_paused and not vod.get("hls_url"):
                 try:
                     self._report_progress(
                         active=True,

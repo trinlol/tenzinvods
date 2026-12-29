@@ -153,8 +153,9 @@ class TestFormattingAndQuotaHelpers:
             stream_title="Not everything deserves your energy",
             intro_end_sec=957,
         )
-        assert "00:00:00 Intro" in desc
-        assert "00:15:57 Stream starts" in desc
+        assert "Chapters:" in desc
+        assert "0:00 Intro" in desc
+        assert "15:57 Stream starts" in desc
 
     def test_description_part1_intro_timestamps_already_trimmed(self):
         desc = build_youtube_description(
@@ -167,8 +168,8 @@ class TestFormattingAndQuotaHelpers:
             stream_title="Not everything deserves your energy",
             intro_end_sec=957,
         )
-        assert "00:00:00 Stream starts" in desc
-        assert "00:00:00 Intro" not in desc
+        assert "Chapters:" not in desc
+        assert "Intro" not in desc
 
     def test_next_quota_reset_utc_returns_after_midnight_pt(self):
         # 2026-12-09T20:00:00Z is 12:00 PST (UTC-8); next 00:05 PST is 2026-12-10T08:05:00Z
@@ -421,9 +422,11 @@ def test_clip_chapters_to_part_and_youtube_description():
         chapters=part1,
     )
     assert "Chapters:" in desc
-    assert "00:00 Just Chatting (00:00 - 01:15)" in desc
-    assert "01:16 GTA 6 (01:16 - 33:23)" in desc
-    assert "33:24 Arc Raiders (33:24 - 3:00:00)" in desc
+    assert "0:00 Just Chatting" in desc
+    assert "1:16 GTA 6" in desc
+    assert "33:24 Arc Raiders" in desc
+    assert "(0:00 -" not in desc
+    assert "Intro" not in desc
     assert "Muted" not in desc
     assert "Copyright" not in desc
     assert "unmuted" not in desc.lower()

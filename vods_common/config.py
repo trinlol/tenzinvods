@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Mapping
 
 VALID_PRIVACY_VALUES: tuple[str, ...] = ("unlisted", "private", "public")
+VALID_PLAYBACK_SOURCES: tuple[str, ...] = ("auto", "hls", "youtube")
 
 DEFAULT_YTDLP_VENV_BIN = "/opt/yt-dlp-venv/bin/yt-dlp"
 DEFAULT_TWITCH_DOWNLOADER_BIN = "/usr/local/bin/TwitchDownloaderCLI"
@@ -73,6 +74,8 @@ class Settings:
     r2_public_base_url: str = ""
     discord_webhook_url: str = ""
     youtube_global_block_threshold: int = 180
+    b2_uploads_paused: bool = False
+    playback_source: str = "auto"
 
     def __post_init__(self) -> None:
         if self.target_privacy not in VALID_PRIVACY_VALUES:
@@ -89,6 +92,10 @@ class Settings:
             raise ValueError(f"POLL_INTERVAL_SECONDS must be > 0, got {self.poll_interval_seconds}")
         if self.max_vod_age_days < 0:
             raise ValueError(f"MAX_VOD_AGE_DAYS must be >= 0, got {self.max_vod_age_days}")
+        if self.playback_source not in VALID_PLAYBACK_SOURCES:
+            raise ValueError(
+                f"PLAYBACK_SOURCE must be one of {VALID_PLAYBACK_SOURCES}, got {self.playback_source!r}"
+            )
 
     @property
     def part_max_seconds(self) -> int:
@@ -194,6 +201,9 @@ class Settings:
         r2_public_base_url = (env.get("S3_PUBLIC_BASE_URL") or env.get("B2_PUBLIC_BASE_URL") or env.get("R2_PUBLIC_BASE_URL") or "").strip().rstrip("/")
         discord_webhook_url = (env.get("DISCORD_WEBHOOK_URL") or "").strip()
         youtube_global_block_threshold = _parse_int(env, ("YOUTUBE_GLOBAL_BLOCK_THRESHOLD",), 180)
+        raw_pause_b2 = (env.get("PAUSE_B2_UPLOADS") or env.get("PAUSE_R2_UPLOADS") or "false").strip().lower()
+        b2_uploads_paused = raw_pause_b2 in ("1", "true", "yes", "on")
+        playback_source = (env.get("PLAYBACK_SOURCE") or "auto").strip().lower()
 
         return cls(
             site_domain=site_domain,
@@ -229,4 +239,6 @@ class Settings:
             r2_public_base_url=r2_public_base_url,
             discord_webhook_url=discord_webhook_url,
             youtube_global_block_threshold=youtube_global_block_threshold,
+            b2_uploads_paused=b2_uploads_paused,
+            playback_source=playback_source,
         )

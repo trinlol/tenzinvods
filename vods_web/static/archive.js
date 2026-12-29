@@ -36,7 +36,7 @@
     activeLiveChannel: null,
     userSelectedVod: false,
     isAdmin: false,
-    videoSource: 'hls',
+    videoSource: (document.body && document.body.dataset && document.body.dataset.playbackSource) || 'auto',
   };
 
   const chatCache = new Map();
@@ -44,6 +44,7 @@
   const twitchBadges = new Map();
   let ytApiPromise = null;
   let ytPlayer = null;
+  let ytPlayerReady = false;
   let hlsPlayer = null;
   let activeVideoEl = null;
   let skipToastTimer = null;
@@ -292,6 +293,52 @@
     return out;
   }
 
+  function shouldUseHls(vod) {
+    if (!vod || !vod.hls_url) return false;
+    return state.videoSource !== 'youtube';
+  }
+
+  function resolveVodChapterTarget(vod, rawStartSec) {
+    const raw = Math.max(0, Number(rawStartSec) || 0);
+    const parts = getParts(vod);
+    if (shouldUseHls(vod) || !parts.length) {
+      return {
+        partIdx: 0,
+        partCount: parts.length || 1,
+        localSec: raw,
+        displaySec: raw,
+        seekSec: raw,
+      };
+    }
+
+    let pIdx = parts.findIndex((p) => {
+      const ps = Number(p.start_sec) || 0;
+      const pe = Number(p.end_sec) || 0;
+      return raw >= ps && (pe <= ps || raw < pe);
+    });
+    if (pIdx < 0) {
+      pIdx = raw < (Number(parts[0].start_sec) || 0) ? 0 : parts.length - 1;
+    }
+
+    const targetPart = parts[pIdx];
+    const pStart = Number(targetPart && targetPart.start_sec) || 0;
+    const localSec = Math.max(0, raw - pStart);
+
+    let cumulativeBefore = 0;
+    for (let i = 0; i < pIdx; i += 1) {
+      const s = Number(parts[i].start_sec) || 0;
+      const e = Number(parts[i].end_sec) || s;
+      cumulativeBefore += Math.max(0, e - s);
+    }
+    return {
+      partIdx: pIdx,
+      partCount: parts.length,
+      localSec,
+      displaySec: cumulativeBefore + localSec,
+      seekSec: pStart + localSec,
+    };
+  }
+
   function jumpToVodTimestamp(vodId, targetSec) {
     const sec = Math.max(0, Number(targetSec) || 0);
     if (!state.isWatchingLive && String(state.activeVodId) === String(vodId) && activeVideoEl) {
@@ -307,10 +354,46 @@
       }
       return;
     }
-    selectVod(vodId, 0, {
+
+    const vodNow = state.vods.find((v) => String(v.vod_id) === String(vodId));
+    const resolved = vodNow ? resolveVodChapterTarget(vodNow, sec) : null;
+
+    if (
+      !state.isWatchingLive &&
+      String(state.activeVodId) === String(vodId) &&
+      resolved &&
+      resolved.partIdx === state.activePartIndex &&
+      ytPlayer &&
+      ytPlayerReady &&
+      typeof ytPlayer.seekTo === 'function'
+    ) {
+      let playerState = -1;
+      try {
+        if (typeof ytPlayer.getPlayerState === 'function') {
+          playerState = Number(ytPlayer.getPlayerState());
+        }
+      } catch (_) {}
+      // Only seek in-place when the YouTube player has already started (1=playing, 2=paused, 3=buffering).
+      // If still unstarted (-1) or cued (5), reload the iframe with ?start=<sec>&autoplay=1 below.
+      if (playerState === 1 || playerState === 2 || playerState === 3) {
+        try {
+          ytPlayer.seekTo(resolved.localSec, true);
+          if (typeof ytPlayer.playVideo === 'function') ytPlayer.playVideo();
+        } catch (_) {}
+        renderChatAtTime(state.chatPartStartSec + resolved.localSec);
+        flushActiveVodProgress();
+        if (el.deckSection) {
+          el.deckSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+        return;
+      }
+    }
+
+    selectVod(vodId, resolved ? resolved.partIdx : 0, {
       scrollToDeck: true,
       userInitiated: true,
-      timestampSec: sec,
+      explicitPart: true,
+      timestampSec: resolved ? resolved.seekSec : sec,
     });
   }
 
@@ -500,7 +583,7 @@
 
     const parts = getParts(vod);
     let requestedIndex = partIndex;
-    if (!options.explicitPart && (!Number.isFinite(requestedIndex) || requestedIndex === 0) && !vod.hls_url) {
+    if (!options.explicitPart && (!Number.isFinite(requestedIndex) || requestedIndex === 0) && !shouldUseHls(vod)) {
       const saved = getSavedPlayback(vod.vod_id);
       if (saved && Number.isFinite(saved.part) && saved.part > 0 && saved.part < parts.length) {
         requestedIndex = saved.part;
@@ -508,7 +591,7 @@
     }
     // Shared ?t= timestamp links: for YouTube-part playback, pick the
     // part containing the moment (HLS uses the timestamp directly).
-    if (Number.isFinite(options.timestampSec) && !vod.hls_url && parts.length) {
+    if (Number.isFinite(options.timestampSec) && !shouldUseHls(vod) && parts.length) {
       const tSec = options.timestampSec;
       let tsIndex = parts.findIndex(
         (p) => tSec >= (Number(p.start_sec) || 0) && tSec < (Number(p.end_sec) || 0)
@@ -578,21 +661,26 @@
 
     const vodDeckChapters = document.getElementById('vod-deck-chapters');
     if (vodDeckChapters) {
-      const chaps = Array.isArray(vod.chapters) ? vod.chapters : [];
+      const chaps = getVodSiteChapters(vod);
       if (chaps.length > 1) {
         el.deckGame.hidden = true;
         vodDeckChapters.hidden = false;
         vodDeckChapters.innerHTML = chaps
           .map((ch) => {
-            const label = String(ch.game || ch.title || 'Stream');
-            const sec = Math.max(0, Number(ch.start_sec) || 0);
-            return `<button type="button" class="vod-chapter-chip" data-deck-seek="${sec}" title="Jump to ${escapeHtml(label)} (${formatTimecode(sec)})"><span class="vod-chapter-chip-name">${escapeHtml(label)}</span><span class="vod-chapter-chip-ts">${formatTimecode(sec)}</span></button>`;
+            const label = String(ch.title || 'Stream');
+            const target = resolveVodChapterTarget(vod, ch.startSec);
+            const dispTs = formatChapterTs(target.displaySec);
+            const tip =
+              !shouldUseHls(vod) && target.partCount > 1
+                ? `Jump to ${label} (Part ${target.partIdx + 1} at ${formatChapterTs(target.localSec)})`
+                : `Jump to ${label} (${dispTs})`;
+            return `<button type="button" class="vod-chapter-chip" data-deck-seek="${target.seekSec}" title="${escapeHtml(tip)}"><span class="vod-chapter-chip-name">${escapeHtml(label)}</span><span class="vod-chapter-chip-ts">${dispTs}</span></button>`;
           })
           .join('');
         vodDeckChapters.querySelectorAll('[data-deck-seek]').forEach((btn) => {
           btn.addEventListener('click', () => {
-            const target = parseFloat(btn.getAttribute('data-deck-seek') || '0') || 0;
-            jumpToVodTimestamp(vod.vod_id, target);
+            const targetSec = parseFloat(btn.getAttribute('data-deck-seek') || '0') || 0;
+            jumpToVodTimestamp(vod.vod_id, targetSec);
           });
         });
       } else {
@@ -604,7 +692,7 @@
 
     const hasHls = Boolean(vod.hls_url);
     const hasReadyYt = parts.some((p) => p.state === 'ready' && p.youtube_id);
-    const useHls = hasHls;
+    const useHls = shouldUseHls(vod);
 
     if (isMultiPart && activePart && !useHls) {
       el.monitorReelIndicator.hidden = false;
@@ -620,6 +708,7 @@
       el.tapeSelectorPanel.hidden = false;
       el.tapeSelectorGrid.innerHTML = '';
 
+      let cumStart = 0;
       parts.forEach((part, idx) => {
         const btn = document.createElement('button');
         btn.type = 'button';
@@ -627,9 +716,12 @@
         btn.setAttribute('role', 'tab');
         btn.setAttribute('aria-selected', idx === partIndex ? 'true' : 'false');
 
-        const siteRange = getPartSiteRange(vod, part, idx, parts);
-        const startTc = formatTimecode(siteRange.startSec);
-        const endTc = formatTimecode(siteRange.endSec);
+        const pStart = Number(part && part.start_sec) || 0;
+        const pEnd = Math.max(pStart, Number(part && part.end_sec) || pStart);
+        const partDur = Math.max(0, pEnd - pStart);
+        const startTc = formatTimecode(cumStart);
+        const endTc = formatTimecode(cumStart + partDur);
+        cumStart += partDur;
 
         btn.innerHTML = `
           <span>Part ${idx + 1}</span>
@@ -637,7 +729,7 @@
         `;
 
         btn.addEventListener('click', () => {
-          selectVod(vod.vod_id, idx, { replaceUrl: false });
+          selectVod(vod.vod_id, idx, { replaceUrl: false, explicitPart: true, userInitiated: true });
         });
 
         el.tapeSelectorGrid.appendChild(btn);
@@ -659,7 +751,7 @@
         `<a class="btn-subtle" href="${escapeHtml(vod.twitch_url)}" target="_blank" rel="noopener noreferrer">Twitch &nearr;</a>`
       );
     }
-    if (vod.hls_url) {
+    if (useHls && vod.hls_url) {
       linksHtml.push(
         `<button type="button" class="vod-dl-cta js-open-vod-dl" data-vod-id="${escapeHtml(vod.vod_id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 16l-5-5h3V4h4v7h3l-5 5zm-7 2h14v2H5v-2z"/></svg><span>Download</span></button>`
       );
@@ -973,6 +1065,7 @@
       try { ytPlayer.destroy(); } catch (_) {}
       ytPlayer = null;
     }
+    ytPlayerReady = false;
     if (hlsPlayer) {
       try { hlsPlayer.destroy(); } catch (_) {}
       hlsPlayer = null;
@@ -1381,21 +1474,30 @@
         const iframeEl = document.getElementById(iframeId);
         if (iframeEl) {
           ytPlayer = new YT.Player(iframeId, {
+            host: 'https://www.youtube-nocookie.com',
             events: {
               onReady: () => {
                 if (nonce !== chatRenderNonce) return;
+                ytPlayerReady = true;
                 const svVol = getSavedVolume();
                 try {
                   if (typeof ytPlayer.setVolume === 'function') ytPlayer.setVolume(Math.round(svVol.volume * 100));
                   if (svVol.muted && typeof ytPlayer.mute === 'function') ytPlayer.mute();
                 } catch (_) {}
-                if (resumeTarget >= 8) {
-                  try { ytPlayer.seekTo(resumeTarget, true); } catch (_) {}
-                }
                 startChatSyncLoop();
               },
-              onStateChange: () => {
+              onStateChange: (ev) => {
                 if (nonce !== chatRenderNonce || !ytPlayer) return;
+                if (ev && ev.data === 0) {
+                  // Auto-advance to the next YouTube part when the current part finishes
+                  const partsList = getParts(vod);
+                  const nextIdx = (Number(state.activePartIndex) || 0) + 1;
+                  if (nextIdx < partsList.length && partsList[nextIdx] && partsList[nextIdx].state === 'ready') {
+                    clearSavedPlayback(vod.vod_id);
+                    selectVod(vod.vod_id, nextIdx, { replaceUrl: false, explicitPart: true, userInitiated: true });
+                    return;
+                  }
+                }
                 try {
                   const t = Number(ytPlayer.getCurrentTime()) || 0;
                   renderChatAtTime(state.chatPartStartSec + t);
@@ -2057,7 +2159,25 @@
       const ytId = encodeURIComponent(activePart.youtube_id);
       const origin = encodeURIComponent(window.location.origin);
       const iframeId = `yt-player-${nonce}`;
-      const embedUrl = `https://www.youtube-nocookie.com/embed/${ytId}?rel=0&modestbranding=1&enablejsapi=1&origin=${origin}`;
+      const explicitTs =
+        opts && Number.isFinite(opts.timestampSec) && opts.timestampSec >= 0
+          ? opts.timestampSec
+          : null;
+      const saved = getSavedPlayback(vod.vod_id);
+      const localStartSec =
+        explicitTs !== null
+          ? Math.max(0, Math.floor(explicitTs - (Number(activePart.start_sec) || 0)))
+          : opts && opts.explicitPart
+            ? 0
+            : saved && Number(saved.part || 0) === Number(partIndex || 0) && Number(saved.t) >= 8
+              ? Math.floor(Number(saved.t))
+              : 0;
+      const shouldAutoplay = Boolean((opts && opts.userInitiated) || explicitTs !== null);
+      const extraParams =
+        `&playsinline=1` +
+        (localStartSec > 0 ? `&start=${localStartSec}` : '') +
+        (shouldAutoplay ? `&autoplay=1` : '');
+      const embedUrl = `https://www.youtube-nocookie.com/embed/${ytId}?rel=0&modestbranding=1&enablejsapi=1&origin=${origin}${extraParams}`;
       const partLabel = isMultiPart ? ` (Part ${partIndex + 1})` : '';
       el.monitorViewport.innerHTML = `
         <iframe
@@ -2233,11 +2353,6 @@
           `<a class="vod-card-link vod-card-link--twitch" href="${escapeHtml(vod.twitch_url)}" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4.265 3 3 6.236v13.223h4.502V21l2.531.85 2.392-2.391h3.658l4.923-4.924V3H4.265zm15.052 10.691-2.813 2.814h-4.502l-2.391 2.391v-2.391H5.813V4.688h13.504v9.003zm-2.812-5.767v4.923h-1.688V7.924h1.688zm-4.502 0v4.923h-1.688V7.924h1.688z"/></svg>Twitch VOD</a>`
         );
       }
-      if (vod.hls_url) {
-        linkBtns.push(
-          `<button type="button" class="vod-card-link vod-card-link--dl js-open-vod-dl" data-vod-id="${escapeHtml(vod.vod_id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 16l-5-5h3V4h4v7h3l-5 5zm-7 2h14v2H5v-2z"/></svg>Download</button>`
-        );
-      }
       if (state.isAdmin) {
         linkBtns.push(
           `<button type="button" class="vod-card-link vod-card-link--delete js-card-delete-btn" title="Delete this stream"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 7h12v13a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V7zm3-4h6l1 2h4v2H4V5h4l1-2z"/></svg>Delete</button>`
@@ -2280,10 +2395,15 @@
               const chs = getVodSiteChapters(vod);
               if (chs.length) {
                 return `<div class="vod-chapters" role="group" aria-label="Stream categories">${chs
-                  .map(
-                    (ch) =>
-                      `<button type="button" class="vod-chapter-chip" data-seek-sec="${Math.round(ch.startSec)}" title="Jump to ${escapeHtml(ch.title)} at ${formatChapterTs(ch.startSec)}"><span class="vod-chapter-chip-name">${escapeHtml(ch.title)}</span><span class="vod-chapter-chip-ts">${formatChapterTs(ch.startSec)}</span></button>`
-                  )
+                  .map((ch) => {
+                    const target = resolveVodChapterTarget(vod, ch.startSec);
+                    const dispTs = formatChapterTs(target.displaySec);
+                    const tip =
+                      !shouldUseHls(vod) && target.partCount > 1
+                        ? `Jump to ${ch.title} (Part ${target.partIdx + 1} at ${formatChapterTs(target.localSec)})`
+                        : `Jump to ${ch.title} at ${dispTs}`;
+                    return `<button type="button" class="vod-chapter-chip" data-seek-sec="${target.seekSec}" title="${escapeHtml(tip)}"><span class="vod-chapter-chip-name">${escapeHtml(ch.title)}</span><span class="vod-chapter-chip-ts">${dispTs}</span></button>`;
+                  })
                   .join('')}</div>`;
               }
               return `<span class="vod-game">${escapeHtml(vod.game || 'Stream')}</span>`;
