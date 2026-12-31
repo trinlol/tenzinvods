@@ -44,13 +44,13 @@ class TestFormattingAndQuotaHelpers:
             format_youtube_title(
                 "TenzinNiznet", "2026-12-08T18:30:00Z", part_index=1, part_count=1
             )
-            == "TenzinNiznet VOD 2026-12-08"
+            == "TenzinNiznet Twitch LIVE VOD - 8 December 2026"
         )
         assert (
             format_youtube_title(
                 "TenzinNiznet", "", part_index=1, part_count=1, vod_id="2953075682"
             )
-            == "TenzinNiznet VOD 2953075682"
+            == "TenzinNiznet Twitch LIVE VOD - 2953075682"
         )
         long_channel = "A" * 120
         formatted = format_youtube_title(
@@ -65,25 +65,25 @@ class TestFormattingAndQuotaHelpers:
             format_youtube_title(
                 "TenzinNiznet", "2026-12-08T18:30:00Z", part_index=1, part_count=3
             )
-            == "TenzinNiznet VOD 2026-12-08 Part 1"
+            == "TenzinNiznet Twitch LIVE VOD - 8 December 2026 Part 1"
         )
         assert (
             format_youtube_title(
                 "TenzinNiznet", "2026-12-08T18:30:00Z", part_index=2, part_count=3
             )
-            == "TenzinNiznet VOD 2026-12-08 Part 2"
+            == "TenzinNiznet Twitch LIVE VOD - 8 December 2026 Part 2"
         )
         assert (
             format_youtube_title(
                 "TenzinNiznet", "2026-12-08T18:30:00Z", part_index=3, part_count=3
             )
-            == "TenzinNiznet VOD 2026-12-08 Part 3"
+            == "TenzinNiznet Twitch LIVE VOD - 8 December 2026 Part 3"
         )
         assert (
             format_youtube_title(
                 "TenzinNiznet", "", part_index=2, part_count=3, vod_id="2953075682"
             )
-            == "TenzinNiznet VOD 2953075682 Part 2"
+            == "TenzinNiznet Twitch LIVE VOD - 2953075682 Part 2"
         )
 
         long_channel = "VeryLongChannelName_" * 6
@@ -94,33 +94,28 @@ class TestFormattingAndQuotaHelpers:
         assert formatted.endswith(" Part 2")
         assert "..." in formatted
 
-    def test_format_youtube_title_with_stream_title_dmy(self):
-        # Single-part: [DD/MM/YY] VOD - *TITLE*
+    def test_format_youtube_title_full_date_and_stream_title_in_description(self):
+        # Stream title is omitted from YouTube title and placed in description instead
         assert (
             format_youtube_title(
                 "TenzinNiznet",
-                "2026-12-08T18:30:00Z",
+                "2026-12-31T18:30:00Z",
                 part_index=1,
                 part_count=1,
                 stream_title="Short Cozy Stream <3",
             )
-            == "[08/12/26] VOD - Short Cozy Stream 3"
+            == "TenzinNiznet Twitch LIVE VOD - 31 December 2026"
         )
-        # Multi-part within 100-char limit
-        long_title = (
-            "Not every delay is a denial. Sometimes life is preparing you "
-            "for something you aren't ready to receive yet."
+        assert (
+            format_youtube_title(
+                "TenzinNiznet",
+                "2026-12-12T19:53:50Z",
+                part_index=2,
+                part_count=3,
+                stream_title="Some super long stream title",
+            )
+            == "TenzinNiznet Twitch LIVE VOD - 12 December 2026 Part 2"
         )
-        p1 = format_youtube_title(
-            "TenzinNiznet",
-            "2026-12-12T19:53:50Z",
-            part_index=1,
-            part_count=2,
-            stream_title=long_title,
-        )
-        assert p1.startswith("[12/12/26] VOD (Part 1/2) - Not every delay is a denial.")
-        assert p1.endswith("...")
-        assert len(p1) == 100
 
     def test_format_timecode_and_clean_description(self):
         assert format_timecode(22541) == "06:15:41"
@@ -133,10 +128,19 @@ class TestFormattingAndQuotaHelpers:
             end_sec=21600,
             stream_title="Small changes may go unnoticed today",
             intro_end_sec=957,
+            other_parts=[
+                {"part_index": 1, "youtube_id": "ytPart1"},
+                {"part_index": 2, "youtube_id": "ytPart2"},
+                {"part_index": 3, "youtube_url": "https://www.youtube.com/watch?v=ytPart3"},
+            ],
         )
         assert desc.splitlines()[0] == "TenzinNiznet VOD Archive"
         assert "Small changes may go unnoticed today" in desc
-        assert "Date streamed: 2026-12-08" in desc
+        assert "Date streamed: 8 December 2026" in desc
+        assert "Other parts:" in desc
+        assert "Part 1: https://www.youtube.com/watch?v=ytPart1" in desc
+        assert "Part 2:" not in desc
+        assert "Part 3: https://www.youtube.com/watch?v=ytPart3" in desc
         assert "Part: 2/3" not in desc
         assert "Timestamps:" not in desc
         assert "Category:" not in desc

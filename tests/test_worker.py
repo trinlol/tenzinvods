@@ -123,13 +123,27 @@ class TestPipelineWorker:
         assert summary["parts_uploaded"] == 3
         assert uploaded_files_existed_before_upload == [True, True, True]
         assert uploaded_titles == [
-            "[08/12/26] VOD (Part 1/3) - Small changes may go unnoticed today",
-            "[08/12/26] VOD (Part 2/3) - Small changes may go unnoticed today",
-            "[08/12/26] VOD (Part 3/3) - Small changes may go unnoticed today",
+            "TenzinNiznet Twitch LIVE VOD - 8 December 2026 Part 1",
+            "TenzinNiznet Twitch LIVE VOD - 8 December 2026 Part 2",
+            "TenzinNiznet Twitch LIVE VOD - 8 December 2026 Part 3",
         ]
         assert all(
             "Small changes may go unnoticed today" in d for d in uploaded_descriptions
         )
+        # Part 3 receives links to Parts 1 & 2 during upload; Parts 1 & 2 get cross-linked afterward
+        assert "Part 1: https://www.youtube.com/watch?v=yt_part_1" in uploaded_descriptions[2]
+        assert "Part 2: https://www.youtube.com/watch?v=yt_part_2" in uploaded_descriptions[2]
+        assert youtube.update_video_description.call_count == 2
+        p1_updated_id, p1_updated_desc = youtube.update_video_description.call_args_list[0].args
+        p2_updated_id, p2_updated_desc = youtube.update_video_description.call_args_list[1].args
+        assert p1_updated_id == "yt_part_1"
+        assert "Part 2: https://www.youtube.com/watch?v=yt_part_2" in p1_updated_desc
+        assert "Part 3: https://www.youtube.com/watch?v=yt_part_3" in p1_updated_desc
+        assert "Part 1:" not in p1_updated_desc
+        assert p2_updated_id == "yt_part_2"
+        assert "Part 1: https://www.youtube.com/watch?v=yt_part_1" in p2_updated_desc
+        assert "Part 3: https://www.youtube.com/watch?v=yt_part_3" in p2_updated_desc
+        assert "Part 2:" not in p2_updated_desc
         assert all("Just Chatting" not in d for d in uploaded_descriptions)
         assert all(
             d.startswith("TenzinNiznet VOD Archive") for d in uploaded_descriptions
@@ -543,7 +557,7 @@ class TestPipelineWorker:
         summary = worker.run_cycle(seed_vod_id="4001")
         assert summary["status"] == "ok"
         assert summary["parts_uploaded"] == 1
-        assert uploaded_titles == ["[08/12/26] VOD - Short Stream"]
+        assert uploaded_titles == ["TenzinNiznet Twitch LIVE VOD - 8 December 2026"]
 
 
 def test_record_only_never_downloads_vods(tmp_path: Path):

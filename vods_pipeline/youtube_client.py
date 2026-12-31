@@ -143,6 +143,18 @@ def extract_vod_date_dmy_short(uploaded_at: str) -> str:
     return ""
 
 
+def extract_vod_date_full(uploaded_at: str = "") -> str:
+    """Format an ISO-8601 UTC timestamp as 'D Month YYYY' (e.g. '31 December 2026')."""
+    iso_date = extract_vod_date(uploaded_at)
+    if len(iso_date) == 10 and iso_date[4] == "-" and iso_date[7] == "-":
+        try:
+            dt = datetime.strptime(iso_date, "%Y-%m-%d")
+            return f"{dt.day} {dt.strftime('%B')} {dt.year}"
+        except ValueError:
+            return ""
+    return ""
+
+
 def format_month_playlist_title(uploaded_at: str = "") -> str:
     """Format an ISO-8601 UTC timestamp as a monthly playlist title.
 
@@ -185,29 +197,19 @@ def format_youtube_title(
 ) -> str:
     """Format a YouTube VOD title safely within YouTube's 100-char limit.
 
-    When stream_title is provided:
-      Single-part: '[{DD/MM/YY}] VOD - {stream_title}'
-      Multi-part:  '[{DD/MM/YY}] VOD (Part {part_index}/{part_count}) - {stream_title}'
+    Layout:
+      Single-part: '<Channel> Twitch LIVE VOD - <D Month YYYY>'
+      Multi-part:  '<Channel> Twitch LIVE VOD - <D Month YYYY> Part <N>'
+
+    The stream title itself is placed in the video description.
     """
-    clean_stream_title = " ".join(_sanitize_youtube_title_chars(stream_title).split())
-    if clean_stream_title:
-        dmy = extract_vod_date_dmy_short(uploaded_at)
-        date_part = f"[{dmy}] " if dmy else ""
-        part_tag = f" (Part {part_index}/{part_count})" if part_count > 1 else ""
-        prefix = f"{date_part}VOD{part_tag} - "
-        return _truncate_title(f"{prefix}{clean_stream_title}", max_len=max_len)
-
+    del stream_title  # Stream title lives in the description
     clean_channel = " ".join(_sanitize_youtube_title_chars(channel).split())
-    date_or_id = extract_vod_date(uploaded_at) or str(vod_id or "").strip()
+    full_date = extract_vod_date_full(uploaded_at)
+    date_or_id = full_date or str(vod_id or "").strip()
 
-    if clean_channel and date_or_id:
-        base = f"{clean_channel} VOD {date_or_id}"
-    elif clean_channel:
-        base = f"{clean_channel} VOD"
-    elif date_or_id:
-        base = f"VOD {date_or_id}"
-    else:
-        base = "Archived VOD"
+    prefix = f"{clean_channel} Twitch LIVE VOD" if clean_channel else "Twitch LIVE VOD"
+    base = f"{prefix} - {date_or_id}" if date_or_id else prefix
 
     if part_count <= 1:
         return _truncate_title(base, max_len=max_len)
@@ -327,25 +329,63 @@ def build_youtube_description(
     stream_title: str = "",
     intro_end_sec: float = 0.0,
     chapters: Optional[list[dict[str, Any]]] = None,
+    other_parts: Optional[list[dict[str, Any]]] = None,
 ) -> str:
     """Build the archival description for a YouTube VOD upload.
 
     Layout:
         <Channel> VOD Archive
         <stream title>
-        Date streamed: YYYY-MM-DD
+        Date streamed: <D Month YYYY>
 
-    Part 1 additionally gets clickable timestamps covering the opening
-    intro section so it can be skipped in one click.
+        Other parts:
+        Part 2: https://www.youtube.com/watch?v=...
+        Part 3: https://www.youtube.com/watch?v=...
+
+        Chapters:
+        0:00 Just Chatting
+        ...
     """
+    del muted_ranges, site_domain
     clean_channel = " ".join((channel or "").split())
     lines = [f"{clean_channel} VOD Archive" if clean_channel else "VOD Archive"]
     clean_title = " ".join((stream_title or "").split())
     if clean_title:
         lines.append(clean_title)
-    date_str = extract_vod_date(uploaded_at) or (uploaded_at or "").strip()
+    date_str = (
+        extract_vod_date_full(uploaded_at)
+        or extract_vod_date(uploaded_at)
+        or (uploaded_at or "").strip()
+    )
     if date_str:
         lines.append(f"Date streamed: {date_str}")
+
+    # Cross-links to other parts of the same stream (Parts 1, 2, 3, ...)
+    if part_count > 1 and other_parts:
+        part_links: list[tuple[int, str]] = []
+        seen_idx: set[int] = set()
+        for item in other_parts:
+            if not isinstance(item, dict):
+                continue
+            try:
+                p_idx = int(item.get("part_index") or 0)
+            except (TypeError, ValueError):
+                continue
+            if p_idx <= 0 or p_idx == int(part_index) or p_idx in seen_idx:
+                continue
+            yt_url = str(item.get("youtube_url") or "").strip()
+            yt_id = str(item.get("youtube_id") or "").strip()
+            if not yt_url and yt_id:
+                yt_url = f"https://www.youtube.com/watch?v={yt_id}"
+            if yt_url:
+                seen_idx.add(p_idx)
+                part_links.append((p_idx, yt_url))
+        if part_links:
+            part_links.sort(key=lambda pair: pair[0])
+            lines.append("")
+            lines.append("Other parts:")
+            for p_idx, yt_url in part_links:
+                lines.append(f"Part {p_idx}: {yt_url}")
 
     # Part 1 only: intro timestamps. intro_end_sec is on the original
     # timeline; start_sec is this part's stored original-timeline start
@@ -356,7 +396,6 @@ def build_youtube_description(
         if part_index == 1 and intro_end_sec > 5
         else 0.0
     )
-    part_dur = max(0.0, float(end_sec or 0.0) - float(start_sec or 0.0))
 
     # Build YouTube Chapters from game/category segments only (never include copyright/muted audio timestamps)
     chapter_entries: list[tuple[float, float, str]] = []
@@ -963,6 +1002,27 @@ class YouTubeClient:
             body={"id": vid, "snippet": snippet},
         ).execute()
         logger.info("Updated YouTube video %s title -> %s", vid, clean_title)
+        return True
+
+    def update_video_description(self, video_id: str, new_description: str) -> bool:
+        """Update snippet.description of an existing YouTube video while preserving title/category."""
+        vid = str(video_id or "").strip()
+        if not vid:
+            return False
+        service = self._get_service()
+        resp = service.videos().list(part="snippet", id=vid).execute()
+        items = (resp or {}).get("items") or []
+        if not items:
+            return False
+        snippet = dict(items[0].get("snippet") or {})
+        snippet["description"] = str(new_description or "")
+        if not snippet.get("categoryId"):
+            snippet["categoryId"] = "20"
+        service.videos().update(
+            part="snippet",
+            body={"id": vid, "snippet": snippet},
+        ).execute()
+        logger.info("Updated YouTube video %s description (%d chars)", vid, len(snippet["description"]))
         return True
 
     def update_video_description(self, video_id: str, new_description: str) -> bool:

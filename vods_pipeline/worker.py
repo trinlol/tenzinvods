@@ -797,8 +797,13 @@ class PipelineWorker:
             self.store.update_part_state(vod_id, part_index, "uploading")
             channel = vod.get("channel") or self.settings.twitch_channel
             uploaded_at = vod.get("uploaded_at", "")
+            display_channel = (
+                self.settings.twitch_channel
+                if channel.lower() == self.settings.twitch_channel.lower()
+                else (channel or self.settings.twitch_channel)
+            )
             yt_title = format_youtube_title(
-                channel=channel,
+                channel=display_channel,
                 uploaded_at=uploaded_at,
                 part_index=part_index,
                 part_count=part_count,
@@ -811,8 +816,13 @@ class PipelineWorker:
                 p_end_sec if p_end_sec > p_start_sec else (p_start_sec + p_dur_sec),
                 chat_offset_sec=float(vod.get("chat_offset_sec") or 0.0),
             )
+            existing_uploaded_parts = [
+                p
+                for p in self.store.get_parts(vod_id, include_internal=True)
+                if p.get("youtube_id")
+            ]
             description = build_youtube_description(
-                channel=channel,
+                channel=display_channel,
                 uploaded_at=uploaded_at,
                 part_index=part_index,
                 part_count=part_count,
@@ -823,6 +833,7 @@ class PipelineWorker:
                 stream_title=str(vod.get("title") or ""),
                 intro_end_sec=vod_intro_end_sec,
                 chapters=part_chapters or None,
+                other_parts=existing_uploaded_parts or None,
             )
 
             try:
@@ -977,11 +988,57 @@ class PipelineWorker:
                 upload_res.part_state,
             )
 
-        # Phase 4: Finalize VOD and clean staging dir when all parts are uploaded
+        # Phase 4: Finalize VOD, cross-link multi-part YouTube descriptions, and clean staging dir
         refreshed_parts = self.store.get_parts(vod_id, include_internal=True)
         if refreshed_parts and all(
             p["state"] in ("ready", "private_pending") for p in refreshed_parts
         ):
+            if len(refreshed_parts) > 1 and uploaded_count > 0:
+                display_channel = (
+                    self.settings.twitch_channel
+                    if channel.lower() == self.settings.twitch_channel.lower()
+                    else (channel or self.settings.twitch_channel)
+                )
+                part_total = len(refreshed_parts)
+                # Update earlier parts so Part 1 links to Parts 2 & 3, Part 2 links to Parts 1 & 3, etc.
+                # (The final part already received links to all earlier parts on initial upload.)
+                for rp in refreshed_parts[:-1]:
+                    rp_yt_id = str(rp.get("youtube_id") or "").strip()
+                    if not rp_yt_id:
+                        continue
+                    rp_idx = int(rp["part_index"])
+                    rp_start = float(rp.get("start_sec") or 0.0)
+                    rp_end = float(rp.get("end_sec") or 0.0)
+                    rp_dur = float(rp.get("duration_sec") or 0.0)
+                    rp_chapters = clip_chapters_to_part(
+                        vod_chapters,
+                        rp_start,
+                        rp_end if rp_end > rp_start else (rp_start + rp_dur),
+                        chat_offset_sec=float(vod.get("chat_offset_sec") or 0.0),
+                    )
+                    full_desc = build_youtube_description(
+                        channel=display_channel,
+                        uploaded_at=uploaded_at,
+                        part_index=rp_idx,
+                        part_count=part_total,
+                        start_sec=rp_start,
+                        end_sec=rp_end,
+                        site_domain=self.settings.site_domain,
+                        stream_title=str(vod.get("title") or ""),
+                        intro_end_sec=vod_intro_end_sec,
+                        chapters=rp_chapters or None,
+                        other_parts=refreshed_parts,
+                    )
+                    try:
+                        self.youtube.update_video_description(rp_yt_id, full_desc)
+                    except Exception as exc:
+                        logger.warning(
+                            "Failed to cross-link description for VOD %s part %d (%s): %s",
+                            vod_id,
+                            rp_idx,
+                            rp_yt_id,
+                            exc,
+                        )
             self.store.set_vod_status(vod_id, "uploaded")
             shutil.rmtree(vod_staging, ignore_errors=True)
             self.store.export_catalog()
