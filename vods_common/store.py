@@ -1002,6 +1002,41 @@ class CatalogStore:
             ).fetchone()
         return str(row["value"]) if row and row["value"] is not None else None
 
+    def get_kv_int(self, key: str, default: int = 0) -> int:
+        raw = self.get_kv_state(key)
+        if raw is None:
+            return int(default)
+        try:
+            return int(raw)
+        except (TypeError, ValueError):
+            return int(default)
+
+    def increment_kv_counter(self, key: str, delta: int = 1) -> int:
+        """Atomically increment an integer counter stored in kv_state."""
+        clean_key = str(key or "").strip()
+        if not clean_key:
+            return 0
+        inc = int(delta)
+        now = utc_now_iso()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO kv_state (key, value, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET
+                    value = CAST(COALESCE(CAST(value AS INTEGER), 0) + ? AS TEXT),
+                    updated_at = excluded.updated_at
+                """,
+                (clean_key, str(inc), now, inc),
+            )
+            row = conn.execute(
+                "SELECT value FROM kv_state WHERE key = ?", (clean_key,)
+            ).fetchone()
+        try:
+            return int(row["value"]) if row and row["value"] is not None else inc
+        except (TypeError, ValueError):
+            return inc
+
     def list_kv_state_by_prefix(self, prefix: str) -> dict[str, str]:
         clean_prefix = str(prefix or "")
         with self._connect() as conn:

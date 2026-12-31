@@ -43,6 +43,13 @@ _ALLOWED_PRIVACY_STATUSES = frozenset({"unlisted", "public", "private"})
 _FAQ_KV_KEY = "site_faq_json"
 _FAQ_DEFAULT_UPDATED_AT = "December 15, 2026"
 _LEGAL_DEFAULT_UPDATED_AT = "December 13, 2026"
+_SITE_VISITS_KV_KEY = "site_visits_total"
+_VISIT_DEDUP_WINDOW_SEC = 300.0
+_VISIT_VIEWER_USER = "trindotwtf"
+_VISIT_BOT_UA_RE = re.compile(
+    r"(?:bot|crawl|spider|slurp|curl|wget|python-urllib|httpie|uptime|monitor|pingdom|headless|lighthouse|facebookexternalhit|discordbot|twitterbot|telegrambot|slackbot|whatsapp|preview)",
+    re.IGNORECASE,
+)
 _PRIVACY_KV_KEY = "site_privacy_json"
 _TERMS_KV_KEY = "site_terms_json"
 _DEFAULT_FAQ_ITEMS: tuple[dict[str, str], ...] = (
@@ -1099,8 +1106,35 @@ def create_app(
         except OSError:
             return "1"
 
+    _visit_dedup_lock = threading.Lock()
+    _visit_dedup: dict[str, float] = {}
+
+    def _record_site_visit() -> None:
+        """Increment privacy-safe total site visits (no cookies, no stored IPs, bot-filtered)."""
+        if request.method != "GET":
+            return
+        ua = (request.headers.get("User-Agent") or "").strip()
+        if not ua or _VISIT_BOT_UA_RE.search(ua):
+            return
+        fp = hashlib.sha256(f"{_client_ip()}|{ua}".encode("utf-8", "ignore")).hexdigest()[:24]
+        now_m = time.monotonic()
+        with _visit_dedup_lock:
+            last_seen = _visit_dedup.get(fp)
+            if last_seen is not None and (now_m - last_seen) < _VISIT_DEDUP_WINDOW_SEC:
+                return
+            _visit_dedup[fp] = now_m
+            if len(_visit_dedup) > 4000:
+                cutoff = now_m - _VISIT_DEDUP_WINDOW_SEC
+                for k in [key for key, ts in _visit_dedup.items() if ts < cutoff]:
+                    _visit_dedup.pop(k, None)
+        try:
+            catalog_store.increment_kv_counter(_SITE_VISITS_KV_KEY, 1)
+        except Exception:
+            pass
+
     @flask_app.get("/")
     def index() -> str:
+        _record_site_visit()
         return render_template(
             "index.html",
             site_title=cfg.site_title,
@@ -1115,6 +1149,7 @@ def create_app(
 
     @flask_app.get("/vod/<vod_id>")
     def vod_detail(vod_id: str) -> str:
+        _record_site_visit()
         return render_template(
             "index.html",
             site_title=cfg.site_title,
@@ -1134,6 +1169,7 @@ def create_app(
         vod = catalog_store.get_vod(vod_id, include_internal=False)
         if vod is None:
             return jsonify({"ok": False, "error": "vod_not_found"}), 404
+        _record_site_visit()
         raw_date = str(vod.get("uploaded_at") or "").strip()
         vod_date = ""
         if raw_date:
@@ -2430,21 +2466,29 @@ def create_app(
             return True
         return auth_method == "twitch" and login.lower() in _faq_editor_users()
 
+    def _can_view_visits(authenticated: bool, login: str, auth_method: str) -> bool:
+        if not authenticated:
+            return False
+        if auth_method == "admin_token":
+            return True
+        return auth_method == "twitch" and login.lower() == _VISIT_VIEWER_USER
+
     @flask_app.get("/api/admin/me")
     def admin_me() -> Response:
         if _is_auth_rate_limited():
             return jsonify({"ok": False, "error": "rate_limited"}), 429
         authenticated, is_admin, login, auth_method = _resolve_admin_identity()
         can_edit_faq = _can_edit_faq(authenticated, login, auth_method)
-        resp = jsonify(
-            {
-                "ok": True,
-                "authenticated": authenticated,
-                "is_admin": is_admin,
-                "can_edit_faq": can_edit_faq,
-                "login": login,
-            }
-        )
+        payload: dict[str, Any] = {
+            "ok": True,
+            "authenticated": authenticated,
+            "is_admin": is_admin,
+            "can_edit_faq": can_edit_faq,
+            "login": login,
+        }
+        if _can_view_visits(authenticated, login, auth_method):
+            payload["site_visits"] = catalog_store.get_kv_int(_SITE_VISITS_KV_KEY, 0)
+        resp = jsonify(payload)
         resp.headers["Cache-Control"] = "no-store"
         return resp
 

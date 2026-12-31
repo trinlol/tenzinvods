@@ -2943,8 +2943,10 @@
 
   async function refreshAdminAccess() {
     const adminBadge = document.getElementById('twitch-admin-badge');
+    const visitsBadge = document.getElementById('twitch-visits-badge');
     const auth = getTwitchAuth();
     let nextIsAdmin = false;
+    let siteVisits = null;
     if (auth && auth.token) {
       try {
         const resp = await fetch('/api/admin/me', {
@@ -2957,12 +2959,25 @@
         if (resp.ok) {
           const data = await resp.json();
           nextIsAdmin = Boolean(data && data.is_admin);
+          if (data && typeof data.site_visits === 'number' && Number.isFinite(data.site_visits)) {
+            siteVisits = data.site_visits;
+          }
         }
       } catch (_) {}
     }
     const changed = state.isAdmin !== nextIsAdmin;
     state.isAdmin = nextIsAdmin;
     if (adminBadge) adminBadge.hidden = !nextIsAdmin;
+    if (visitsBadge) {
+      if (siteVisits !== null) {
+        const label = siteVisits === 1 ? 'visit' : 'visits';
+        visitsBadge.innerHTML = `<strong>${escapeHtml(siteVisits.toLocaleString())}</strong> ${label}`;
+        visitsBadge.hidden = false;
+      } else {
+        visitsBadge.hidden = true;
+        visitsBadge.textContent = '';
+      }
+    }
     const logsRefBtn = document.getElementById('streamer-logs-refresh');
     if (logsRefBtn) logsRefBtn.hidden = !nextIsAdmin;
     if (changed) {
@@ -2992,6 +3007,11 @@
       if (userPill) userPill.hidden = true;
       if (userName) userName.textContent = '';
       if (adminBadge) adminBadge.hidden = true;
+      const visitsBadge = document.getElementById('twitch-visits-badge');
+      if (visitsBadge) {
+        visitsBadge.hidden = true;
+        visitsBadge.textContent = '';
+      }
       const logsRefBtn = document.getElementById('streamer-logs-refresh');
       if (logsRefBtn) logsRefBtn.hidden = true;
       if (state.isAdmin) {

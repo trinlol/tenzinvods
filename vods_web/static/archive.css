@@ -2107,7 +2107,33 @@ body.is-holiday-halloween .archive-footer {
 .header-auth {
   display: inline-flex;
   align-items: center;
+  gap: 0.48rem;
   flex-shrink: 0;
+}
+
+.header-visits-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.34rem;
+  padding: 0.38rem 0.65rem;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.header-visits-pill strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.header-visits-pill[hidden] {
+  display: none;
 }
 
 .header-twitch-login {

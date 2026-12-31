@@ -1230,3 +1230,43 @@ def test_privacy_and_terms_editor_permissions_and_persistence(web_env, monkeypat
     assert r_reset.status_code == 200
     assert r_reset.get_json()["reset"] is True
     assert "Information We Collect" in client.get("/privacy-policy").get_data(as_text=True)
+
+
+def test_site_visits_counter_and_trindotwtf_only_visibility(web_env, monkeypatch):
+    import vods_web.server as web_server
+
+    _, client, _, _ = web_env
+    monkeypatch.setenv("TWITCH_CLIENT_ID", "test-twitch-client-id")
+
+    def fake_validate(token, expected_client_id=""):
+        return {
+            "tok-trin": {"login": "trindotwtf", "user_id": "1", "client_id": expected_client_id},
+            "tok-tenzin": {"login": "tenzinniznet", "user_id": "2", "client_id": expected_client_id},
+            "tok-viewer": {"login": "randomviewer", "user_id": "3", "client_id": expected_client_id},
+        }.get(token)
+
+    monkeypatch.setattr(web_server, "validate_twitch_oauth_token", fake_validate)
+
+    # Bot requests do not increment visits
+    assert client.get("/", headers={"User-Agent": "Googlebot/2.1"}).status_code == 200
+    assert client.get("/", headers={"User-Agent": "curl/8.4.0"}).status_code == 200
+
+    # Two distinct browser visitors increment visits once each; rapid duplicate is deduped
+    assert client.get("/", headers={"User-Agent": "Mozilla/5.0 Chrome/120", "CF-Connecting-IP": "1.1.1.1"}).status_code == 200
+    assert client.get("/", headers={"User-Agent": "Mozilla/5.0 Chrome/120", "CF-Connecting-IP": "1.1.1.1"}).status_code == 200
+    assert client.get("/vod/2953075682", headers={"User-Agent": "Mozilla/5.0 Firefox/130", "CF-Connecting-IP": "2.2.2.2"}).status_code == 200
+
+    # trindotwtf sees exact site_visits count
+    r_trin = client.get("/api/admin/me", headers={"Authorization": "Bearer tok-trin"})
+    assert r_trin.status_code == 200
+    assert r_trin.get_json()["site_visits"] == 2
+
+    # tenzinniznet, normal viewers, and anonymous callers do NOT receive site_visits
+    for hdrs in (
+        {"Authorization": "Bearer tok-tenzin"},
+        {"Authorization": "Bearer tok-viewer"},
+        {},
+    ):
+        r = client.get("/api/admin/me", headers=hdrs)
+        assert r.status_code == 200
+        assert "site_visits" not in r.get_json()
