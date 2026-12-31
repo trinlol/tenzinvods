@@ -243,7 +243,7 @@ class TestYouTubeClientUploadAndSync:
         insert_kwargs = service.videos.return_value.insert.call_args.kwargs
         assert (
             insert_kwargs["body"]["snippet"]["title"]
-            == "TenzinNiznet VOD 2026-12-08 Part 1"
+            == "TenzinNiznet Twitch LIVE VOD - 8 December 2026 Part 1"
         )
         assert insert_kwargs["media_body"]["kwargs"]["chunksize"] == 16 * 1024 * 1024
         assert insert_kwargs["media_body"]["kwargs"]["resumable"] is True
