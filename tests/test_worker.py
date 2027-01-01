@@ -747,6 +747,7 @@ def test_copyright_premute_toggle_disabled_by_default(tmp_path: Path, monkeypatc
         youtube_id="ytUnmuted1",
         youtube_url="https://www.youtube.com/watch?v=ytUnmuted1",
         privacy_status="public",
+        part_state="ready",
     )
     youtube.set_thumbnail.return_value = True
     youtube.add_to_playlist.return_value = True
