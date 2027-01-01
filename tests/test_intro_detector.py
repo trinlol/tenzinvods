@@ -12,6 +12,7 @@ from vods_pipeline.intro_detector import (
     _DEFAULT_REFS_PATH,
     _load_reference_data,
     compute_best_intro_mae,
+    compute_frame_intro_mae,
     detect_opening_intro_end,
 )
 from vods_pipeline.splitter import VideoSplitter
@@ -32,6 +33,36 @@ def test_intro_reference_templates_loaded():
     }
     # Self-match MAE must be 0.0
     assert compute_best_intro_mae(templates["xmas1"], templates) == 0.0
+
+    custom = data.get("custom_templates") or {}
+    assert {"temp_head_left", "temp_head_left_ref", "temp_head_center"}.issubset(
+        set(custom.keys())
+    )
+
+
+def test_custom_intro_templates_match_and_reject_black_frame():
+    data = _load_reference_data(str(_DEFAULT_REFS_PATH))
+    w, h = int(data["width"]), int(data["height"])
+
+    # Pure black frame must stay far above threshold so dark scenes never false-trigger
+    black_rgb = bytes(w * h * 3)
+    assert compute_frame_intro_mae(black_rgb, data) > 50.0
+
+    # Painting any custom template ROI into a blank RGB frame must yield MAE 0.0
+    for key in ("temp_head_left", "temp_head_left_ref", "temp_head_center"):
+        entry = data["custom_templates"][key]
+        buf = bytearray(w * h * 3)
+        vec = entry["vector"]
+        idx = 0
+        for x0, x1, y0, y1 in entry["rois"]:
+            for y in range(int(y0), int(y1)):
+                for x in range(int(x0), int(x1)):
+                    off = (y * w + x) * 3
+                    buf[off] = vec[idx]
+                    buf[off + 1] = vec[idx + 1]
+                    buf[off + 2] = vec[idx + 2]
+                    idx += 3
+        assert compute_frame_intro_mae(bytes(buf), data) == 0.0
 
 
 def test_detect_opening_intro_end_strictly_at_start_and_never_midstream(tmp_path: Path):

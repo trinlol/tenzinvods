@@ -65,6 +65,40 @@ def compute_best_intro_mae(
     return best
 
 
+def compute_frame_intro_mae(rgb: bytes, ref_data: dict[str, Any]) -> float:
+    """Return the lowest MAE across all standard and custom-ROI intro templates."""
+    w = int(ref_data["width"])
+    rois = ref_data["rois"]
+    templates = ref_data["templates"]
+
+    vec = extract_roi_vector_from_rgb(rgb, w, rois)
+    best = compute_best_intro_mae(vec, templates)
+
+    custom_templates = ref_data.get("custom_templates") or {}
+    if custom_templates:
+        roi_cache: dict[tuple[tuple[int, ...], ...], list[int]] = {}
+        for entry in custom_templates.values():
+            if not isinstance(entry, dict):
+                continue
+            entry_rois = entry.get("rois")
+            entry_vec = entry.get("vector")
+            if not entry_rois or not entry_vec:
+                continue
+            cache_key = tuple(tuple(int(c) for c in box) for box in entry_rois)
+            c_vec = roi_cache.get(cache_key)
+            if c_vec is None:
+                c_vec = extract_roi_vector_from_rgb(rgb, w, entry_rois)
+                roi_cache[cache_key] = c_vec
+            n = len(c_vec)
+            if n == 0 or len(entry_vec) != n:
+                continue
+            score = sum(abs(a - b) for a, b in zip(c_vec, entry_vec)) / n
+            if score < best:
+                best = score
+
+    return best
+
+
 def sample_frame_intro_mae(
     video_path: Path | str,
     timestamp_sec: float,
@@ -76,8 +110,6 @@ def sample_frame_intro_mae(
     ref_data = _load_reference_data(str(refs_path))
     w = int(ref_data["width"])
     h = int(ref_data["height"])
-    rois = ref_data["rois"]
-    templates = ref_data["templates"]
 
     ffmpeg_exe = shutil.which(ffmpeg_bin) or ffmpeg_bin
     src = str(video_path)
@@ -111,8 +143,7 @@ def sample_frame_intro_mae(
     expected_bytes = w * h * 3
     if res.returncode != 0 or len(res.stdout) != expected_bytes:
         return None
-    vec = extract_roi_vector_from_rgb(res.stdout, w, rois)
-    return compute_best_intro_mae(vec, templates)
+    return compute_frame_intro_mae(res.stdout, ref_data)
 
 
 def detect_opening_intro_end(
