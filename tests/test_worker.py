@@ -689,3 +689,81 @@ def test_global_block_status_and_discord_alert_dedupe(tmp_path: Path, monkeypatc
     # Second call should NOT re-alert for ytGlobal01
     assert worker.check_youtube_global_blocks() == 0
     assert len(sent_alerts) == 1
+
+
+def test_copyright_premute_toggle_disabled_by_default(tmp_path: Path, monkeypatch):
+    import vods_pipeline.worker as worker_mod
+
+    assert Settings.from_env({}).enable_copyright_premute is False
+    assert Settings.from_env({"ENABLE_COPYRIGHT_PREMUTE": "true"}).enable_copyright_premute is True
+
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        thumbs_dir=tmp_path / "data" / "thumbs",
+        chats_dir=tmp_path / "data" / "chats",
+        staging_dir=tmp_path / "staging",
+        secrets_dir=tmp_path / "secrets",
+        enable_copyright_premute=False,
+    )
+    settings.ensure_dirs()
+    settings.token_path.write_text("{}", encoding="utf-8")
+    store = CatalogStore.from_settings(settings)
+
+    vod_dir = settings.staging_dir / "881122"
+    vod_dir.mkdir(parents=True, exist_ok=True)
+    part_file = vod_dir / "part_000.mp4"
+    part_file.write_bytes(b"fake-video-bytes")
+
+    store.upsert_vod("881122", channel="TenzinNiznet", title="Premute Test", status="uploading")
+    store.replace_vod_parts(
+        "881122",
+        [
+            {
+                "part_index": 1,
+                "part_count": 1,
+                "start_sec": 0.0,
+                "end_sec": 600.0,
+                "duration_sec": 600.0,
+                "local_path": str(part_file),
+                "state": "pending",
+            }
+        ],
+    )
+
+    mute_calls = []
+    monkeypatch.setattr(
+        worker_mod,
+        "fetch_twitch_muted_segments",
+        lambda *_a, **_kw: mute_calls.append("fetch") or [(0.0, 120.0)],
+    )
+    monkeypatch.setattr(
+        worker_mod,
+        "apply_muted_overlays_to_part",
+        lambda *_a, **_kw: mute_calls.append("apply"),
+    )
+
+    youtube = MagicMock()
+    youtube.upload_video.return_value = MagicMock(
+        youtube_id="ytUnmuted1",
+        youtube_url="https://www.youtube.com/watch?v=ytUnmuted1",
+        privacy_status="public",
+    )
+    youtube.set_thumbnail.return_value = True
+    youtube.add_to_playlist.return_value = True
+
+    worker = PipelineWorker(
+        settings=settings,
+        store=store,
+        twitch=MagicMock(),
+        splitter=MagicMock(),
+        youtube=youtube,
+    )
+    # Exercise real (non-injected) Phase 3 path for premute check
+    worker._injected_youtube = False
+    monkeypatch.setattr(worker_mod, "extract_thumbnail_frame", lambda *_a, **_kw: None)
+    monkeypatch.setattr(worker_mod, "find_peak_chat_timestamp", lambda *_a, **_kw: None)
+
+    uploaded, hit_quota = worker.process_vod(store.get_vod("881122"))
+    assert uploaded == 1
+    assert hit_quota is False
+    assert mute_calls == []

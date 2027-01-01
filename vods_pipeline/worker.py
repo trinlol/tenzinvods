@@ -177,6 +177,8 @@ class PipelineWorker:
                 public_base_url=settings.r2_public_base_url,
                 ffmpeg_bin=settings.ffmpeg_bin,
             )
+        if not settings.enable_copyright_premute:
+            logger.info("YouTube copyright pre-muting is disabled (ENABLE_COPYRIGHT_PREMUTE=false)")
         self.live_recorder = live_recorder or LiveStreamRecorder(
             streamlink_bin=settings.streamlink_bin,
             ffmpeg_bin=settings.ffmpeg_bin,
@@ -630,7 +632,7 @@ class PipelineWorker:
                 logger.warning("Chapter metadata refresh failed for VOD %s: %s", vod_id, exc)
 
         vod_muted_ranges: list[tuple[float, float]] = []
-        if not self._injected_youtube:
+        if not self._injected_youtube and self.settings.enable_copyright_premute:
             try:
                 raw_mutes = fetch_twitch_muted_segments(vod_id)
                 c_off = float(vod.get("chat_offset_sec") or 0.0)
@@ -750,10 +752,11 @@ class PipelineWorker:
                         exc,
                     )
 
-            # Mute copyrighted music segments & burn timecode notice on the YouTube copy only
+            # Mute copyrighted music segments on the YouTube copy only (when enabled)
             mute_marker = vod_staging / f".muted_part_{part_index}.done"
             if (
                 not self._injected_youtube
+                and self.settings.enable_copyright_premute
                 and part_muted_ranges
                 and not mute_marker.exists()
             ):

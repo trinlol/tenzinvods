@@ -76,6 +76,7 @@ class Settings:
     youtube_global_block_threshold: int = 180
     b2_uploads_paused: bool = False
     playback_source: str = "auto"
+    enable_copyright_premute: bool = False
 
     def __post_init__(self) -> None:
         if self.target_privacy not in VALID_PRIVACY_VALUES:
@@ -204,6 +205,8 @@ class Settings:
         raw_pause_b2 = (env.get("PAUSE_B2_UPLOADS") or env.get("PAUSE_R2_UPLOADS") or "false").strip().lower()
         b2_uploads_paused = raw_pause_b2 in ("1", "true", "yes", "on")
         playback_source = (env.get("PLAYBACK_SOURCE") or "auto").strip().lower()
+        raw_premute = (env.get("ENABLE_COPYRIGHT_PREMUTE") or "false").strip().lower()
+        enable_copyright_premute = raw_premute in ("1", "true", "yes", "on")
 
         return cls(
             site_domain=site_domain,
@@ -241,4 +244,5 @@ class Settings:
             youtube_global_block_threshold=youtube_global_block_threshold,
             b2_uploads_paused=b2_uploads_paused,
             playback_source=playback_source,
+            enable_copyright_premute=enable_copyright_premute,
         )
