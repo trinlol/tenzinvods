@@ -446,17 +446,15 @@
   }
 
   function defaultMonthKey() {
-    const currentKey = new Date().toISOString().slice(0, 7);
-    return getAvailableMonthKeys().includes(currentKey) ? currentKey : '';
+    return '';
   }
 
   function populateMonthFilter() {
     if (!el.monthFilter) return;
     const months = getAvailableMonthKeys();
 
-    // state.monthFilter === null means "not chosen yet": default to the
-    // current month. Once the user picks (including All Months), preserve
-    // that choice across catalog reloads.
+    // state.monthFilter === null means "not chosen yet": default to All Months.
+    // Once the user picks a month, preserve that choice across catalog reloads.
     let desired = state.monthFilter;
     if (desired === null || desired === undefined) {
       desired = defaultMonthKey();
