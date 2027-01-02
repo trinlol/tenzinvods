@@ -768,3 +768,99 @@ def test_copyright_premute_toggle_disabled_by_default(tmp_path: Path, monkeypatc
     assert uploaded == 1
     assert hit_quota is False
     assert mute_calls == []
+
+
+def test_match_live_archive_skips_already_tracked_old_vod_and_retries(tmp_path: Path):
+    from vods_pipeline.live_recorder import LiveStreamInfo
+    from vods_pipeline.twitch import DiscoveredVod
+
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        thumbs_dir=tmp_path / "data" / "thumbs",
+        chats_dir=tmp_path / "data" / "chats",
+        staging_dir=tmp_path / "staging",
+        secrets_dir=tmp_path / "secrets",
+    )
+    settings.ensure_dirs()
+    store = CatalogStore.from_settings(settings)
+
+    # Yesterday's VOD is already in the catalog as uploaded
+    store.upsert_vod(
+        "2974366061",
+        channel="tenzinniznet",
+        title="Old VOD",
+        uploaded_at="2026-12-31T21:15:57Z",
+        status="uploaded",
+    )
+
+    old_archive = DiscoveredVod(
+        vod_id="2974366061",
+        channel="tenzinniznet",
+        title="Old VOD",
+        game="Just Chatting",
+        uploaded_at="2026-12-31T21:15:57Z",
+        duration_sec=16133.0,
+        view_count=100,
+        twitch_url="https://www.twitch.tv/videos/2974366061",
+        thumbnail_url="https://static-cdn.jtvnw.net/cf_vods/x/abc_tenzinniznet_323113233627_1/thumb.jpg",
+    )
+    new_archive = DiscoveredVod(
+        vod_id="2975334190",
+        channel="tenzinniznet",
+        title="doug doug challenge! in austin tx",
+        game="Just Chatting",
+        uploaded_at="2027-01-01T23:02:06Z",
+        duration_sec=15264.0,
+        view_count=200,
+        twitch_url="https://www.twitch.tv/videos/2975334190",
+        thumbnail_url="https://static-cdn.jtvnw.net/cf_vods/x/def_tenzinniznet_321926503516_2/thumb.jpg",
+    )
+
+    live = LiveStreamInfo(
+        stream_id="321926503516",
+        channel="TenzinNiznet",
+        title="doug doug challenge! in austin tx",
+        game="Just Chatting",
+        started_at="2027-01-01T23:02:06Z",
+    )
+
+    # Case 1: Attempt 1 only sees old VOD, attempt 2 sees the newly published VOD
+    twitch = MagicMock()
+    twitch.discover_archives.side_effect = [
+        [old_archive],
+        [new_archive, old_archive],
+    ]
+    worker = PipelineWorker(
+        settings=settings,
+        store=store,
+        twitch=twitch,
+        splitter=MagicMock(),
+        youtube=MagicMock(),
+    )
+    matched = worker._match_live_archive(live, max_attempts=3, retry_delay_sec=0.01)
+    assert matched is not None
+    assert matched.vod_id == "2975334190"
+    assert twitch.discover_archives.call_count == 2
+
+    # Case 2: Twitch never publishes the new VOD (e.g. unpublished/deleted) -> returns None
+    # instead of colliding with old_archive or an untracked archive from 24h earlier
+    stale_untracked = DiscoveredVod(
+        vod_id="2970000001",
+        channel="tenzinniznet",
+        title="Way Older Untracked VOD",
+        game="Just Chatting",
+        uploaded_at="2026-12-29T12:00:00Z",
+        duration_sec=3600.0,
+        view_count=50,
+        twitch_url="https://www.twitch.tv/videos/2970000001",
+    )
+    twitch2 = MagicMock()
+    twitch2.discover_archives.return_value = [old_archive, stale_untracked]
+    worker2 = PipelineWorker(
+        settings=settings,
+        store=store,
+        twitch=twitch2,
+        splitter=MagicMock(),
+        youtube=MagicMock(),
+    )
+    assert worker2._match_live_archive(live, max_attempts=2, retry_delay_sec=0.01) is None

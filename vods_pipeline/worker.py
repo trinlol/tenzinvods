@@ -1133,6 +1133,8 @@ class PipelineWorker:
                 parts_promoted=parts_promoted,
                 summary=summary,
             )
+            if not sync_privacy_only:
+                self._report_progress(active=False, stage="idle")
             return {
                 "run_id": run_id,
                 "status": status,
@@ -1151,6 +1153,59 @@ class PipelineWorker:
                 summary=str(exc)[:300],
             )
             raise
+
+    def _match_live_archive(
+        self,
+        live: Any,
+        *,
+        max_attempts: int = 4,
+        retry_delay_sec: float = 30.0,
+    ) -> Optional[DiscoveredVod]:
+        """Find the newly published Twitch archive matching a finished live stream.
+
+        Never matches a VOD ID that already exists in the catalog or whose start
+        time is far from the recorded broadcast's start time. Retries a few times
+        while Twitch finalizes the archive entry.
+        """
+        live_dt = _parse_iso_utc(getattr(live, "started_at", "") or "")
+        stream_id = str(getattr(live, "stream_id", "") or "").strip()
+
+        for attempt in range(1, max(1, int(max_attempts)) + 1):
+            try:
+                archives = self.twitch.discover_archives(self.settings.twitch_channel)
+            except Exception as exc:
+                logger.warning(
+                    "Archive lookup after live recording failed (attempt %d/%d): %s",
+                    attempt,
+                    max_attempts,
+                    exc,
+                )
+                archives = []
+
+            for cand in archives[:5]:
+                if self.store.vod_exists(cand.vod_id):
+                    continue
+                thumb_url = str(getattr(cand, "thumbnail_url", "") or "")
+                if stream_id and f"_{stream_id}_" in thumb_url:
+                    return cand
+                cand_dt = _parse_iso_utc(getattr(cand, "uploaded_at", "") or "")
+                if live_dt is not None and cand_dt is not None:
+                    if abs((cand_dt - live_dt).total_seconds()) <= 7200:
+                        return cand
+                elif live_dt is None and cand_dt is None:
+                    return cand
+
+            if attempt < max_attempts:
+                logger.info(
+                    "Waiting for Twitch to finalize VOD archive for stream %s (attempt %d/%d)",
+                    stream_id or "unknown",
+                    attempt,
+                    max_attempts,
+                )
+                if self._stop_event.wait(timeout=retry_delay_sec):
+                    break
+
+        return None
 
     def _try_record_live_stream(self) -> bool:
         """If configured channel is live, record unmuted stream and stage raw.mp4 for archival."""
@@ -1227,19 +1282,26 @@ class PipelineWorker:
 
         matched_vod_id: Optional[str] = None
         twitch_archive_dur: float = 0.0
-        try:
-            archives = self.twitch.discover_archives(self.settings.twitch_channel)
-            if archives:
-                newest = archives[0]
-                if not self.store.vod_exists(newest.vod_id):
-                    self._record_discovered(newest)
-                matched_vod_id = newest.vod_id
-                twitch_archive_dur = float(newest.duration_sec or 0.0)
-        except Exception as exc:
-            logger.warning("Archive lookup after live recording failed: %s", exc)
+        matched_archive = self._match_live_archive(live)
+        if matched_archive is not None:
+            self._record_discovered(matched_archive)
+            matched_vod_id = matched_archive.vod_id
+            twitch_archive_dur = float(matched_archive.duration_sec or 0.0)
 
         if matched_vod_id is None:
             matched_vod_id = f"live_{live.stream_id}"
+            fallback_dur = 0.0
+            try:
+                fallback_dur = probe_duration(
+                    mp4_path, ffprobe_bin=self.settings.ffprobe_bin
+                )
+            except Exception:
+                fallback_dur = 0.0
+            logger.warning(
+                "No matching new Twitch archive found for stream %s; falling back to %s",
+                live.stream_id,
+                matched_vod_id,
+            )
             if not self.store.vod_exists(matched_vod_id):
                 self.store.upsert_vod(
                     matched_vod_id,
@@ -1247,7 +1309,7 @@ class PipelineWorker:
                     title=live.title or f"{live.channel} Live Recording",
                     game=live.game,
                     uploaded_at=live.started_at,
-                    duration_sec=0.0,
+                    duration_sec=fallback_dur,
                     view_count=0,
                     twitch_url=f"https://www.twitch.tv/{live.channel.lower()}",
                     status="discovered",
