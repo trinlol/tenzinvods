@@ -27,17 +27,55 @@ def test_intro_reference_templates_loaded():
         "normal1",
         "normal2",
         "normal3",
+        "normal4",
         "xmas1",
         "xmas2",
         "xmas3",
     }
     # Self-match MAE must be 0.0
     assert compute_best_intro_mae(templates["xmas1"], templates) == 0.0
+    assert compute_best_intro_mae(templates["normal4"], templates) == 0.0
 
     custom = data.get("custom_templates") or {}
     assert {"temp_head_left", "temp_head_left_ref", "temp_head_center"}.issubset(
         set(custom.keys())
     )
+
+
+def test_detect_opening_intro_with_leading_and_trailing_black_screens(tmp_path: Path):
+    dummy_mp4 = tmp_path / "vod.mp4"
+    dummy_mp4.write_bytes(b"fake")
+
+    # Stream starts with 210s of pure black OBS screen, then intro [210..530s],
+    # then 30s trailing black screen [530..560s], then live content [560..1200s].
+    def fake_mae(_video_path, ts, **_kw):
+        if 210.0 <= ts < 530.0:
+            return 8.5
+        return 75.0
+
+    def fake_black(_video_path, ts, **_kw):
+        return ts < 210.0 or (530.0 <= ts < 560.0)
+
+    with (
+        patch("vods_pipeline.intro_detector.sample_frame_intro_mae", side_effect=fake_mae),
+        patch("vods_pipeline.intro_detector.sample_frame_is_black", side_effect=fake_black),
+    ):
+        end_sec = detect_opening_intro_end(dummy_mp4, duration_sec=1200.0, coarse_step_sec=20.0)
+    assert 559.0 <= end_sec <= 562.0
+
+    # Black screen followed directly by live content (NO intro screen) -> must return 0.0
+    def fake_mae_no_intro(_video_path, ts, **_kw):
+        return 75.0
+
+    def fake_black_only(_video_path, ts, **_kw):
+        return ts < 60.0
+
+    with (
+        patch("vods_pipeline.intro_detector.sample_frame_intro_mae", side_effect=fake_mae_no_intro),
+        patch("vods_pipeline.intro_detector.sample_frame_is_black", side_effect=fake_black_only),
+    ):
+        end_sec_none = detect_opening_intro_end(dummy_mp4, duration_sec=1200.0, coarse_step_sec=20.0)
+    assert end_sec_none == 0.0
 
 
 def test_custom_intro_templates_match_and_reject_black_frame():

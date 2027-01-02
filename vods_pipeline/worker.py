@@ -991,6 +991,31 @@ class PipelineWorker:
                 upload_res.part_state,
             )
 
+            # Wait for Part N to finish YouTube initial processing before uploading Part N+1
+            # so YouTube always publishes Part 1 -> Part 2 -> Part 3 in exact order.
+            if (
+                not self._injected_youtube
+                and part_count > 1
+                and part_index < part_count
+                and upload_res.youtube_id
+                and str(upload_res.privacy_status or "").lower() == "public"
+            ):
+                wait_fn = getattr(self.youtube, "wait_until_processed", None)
+                if callable(wait_fn):
+                    self._report_progress(
+                        active=True,
+                        stage="uploading",
+                        vod_id=vod_id,
+                        title=str(vod.get("title") or ""),
+                        detail=f"Waiting for Part {part_index}/{part_count} to publish on YouTube before uploading Part {part_index + 1}",
+                    )
+                    wait_fn(
+                        upload_res.youtube_id,
+                        timeout_sec=900.0,
+                        poll_interval_sec=20.0,
+                        stop_check=self._stop_event.is_set,
+                    )
+
         # Phase 4: Finalize VOD, cross-link multi-part YouTube descriptions, and clean staging dir
         refreshed_parts = self.store.get_parts(vod_id, include_internal=True)
         if refreshed_parts and all(

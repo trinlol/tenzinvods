@@ -1015,27 +1015,6 @@ class YouTubeClient:
         if not items:
             return False
         snippet = dict(items[0].get("snippet") or {})
-        snippet["description"] = str(new_description or "")
-        if not snippet.get("categoryId"):
-            snippet["categoryId"] = "20"
-        service.videos().update(
-            part="snippet",
-            body={"id": vid, "snippet": snippet},
-        ).execute()
-        logger.info("Updated YouTube video %s description (%d chars)", vid, len(snippet["description"]))
-        return True
-
-    def update_video_description(self, video_id: str, new_description: str) -> bool:
-        """Update snippet.description of an existing YouTube video while preserving title/category."""
-        vid = str(video_id or "").strip()
-        if not vid:
-            return False
-        service = self._get_service()
-        resp = service.videos().list(part="snippet", id=vid).execute()
-        items = (resp or {}).get("items") or []
-        if not items:
-            return False
-        snippet = dict(items[0].get("snippet") or {})
         clean_desc = str(new_description or "")[:5000]
         if snippet.get("description") == clean_desc:
             return False
@@ -1048,6 +1027,69 @@ class YouTubeClient:
         ).execute()
         logger.info("Updated YouTube video %s description (%d chars)", vid, len(clean_desc))
         return True
+
+    def wait_until_processed(
+        self,
+        video_id: str,
+        *,
+        timeout_sec: float = 900.0,
+        poll_interval_sec: float = 20.0,
+        stop_check: Optional[Callable[[], bool]] = None,
+    ) -> str:
+        """Poll videos.list(part='status') until YouTube finishes initial processing.
+
+        Used between parts of a multi-part public VOD so Part 1 always receives an
+        earlier YouTube publishedAt timestamp than Part 2 (and Part 2 before Part 3),
+        preventing a shorter later part from finishing processing and publishing first.
+        Returns the last observed uploadStatus (e.g. 'processed', 'uploaded', 'timeout').
+        """
+        vid = str(video_id or "").strip()
+        if not vid:
+            return ""
+        service = self._get_service()
+        deadline = time.monotonic() + max(0.0, float(timeout_sec))
+        interval = max(1.0, float(poll_interval_sec))
+        last_status = "uploaded"
+
+        while True:
+            if stop_check is not None and stop_check():
+                return last_status
+            try:
+                resp = service.videos().list(part="status", id=vid).execute()
+                items = (resp or {}).get("items") or []
+                if items:
+                    status_obj = items[0].get("status") or {}
+                    last_status = str(status_obj.get("uploadStatus") or "").strip().lower()
+                    if last_status in ("processed", "failed", "rejected", "deleted"):
+                        logger.info(
+                            "YouTube video %s reached uploadStatus=%s",
+                            vid,
+                            last_status,
+                        )
+                        return last_status
+            except Exception as exc:
+                if _is_quota_exceeded_error(exc):
+                    logger.warning(
+                        "Quota exceeded while waiting for %s processing; continuing",
+                        vid,
+                    )
+                    return last_status
+                logger.warning(
+                    "Transient error polling uploadStatus for %s: %s",
+                    vid,
+                    exc,
+                )
+
+            if time.monotonic() >= deadline:
+                logger.info(
+                    "Timed out after %.0fs waiting for YouTube video %s to process (last status=%s); continuing",
+                    timeout_sec,
+                    vid,
+                    last_status,
+                )
+                return last_status
+
+            self._sleep(min(interval, max(0.1, deadline - time.monotonic())))
 
     def fetch_global_block_statuses(
         self,

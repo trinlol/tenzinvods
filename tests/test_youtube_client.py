@@ -440,3 +440,25 @@ def test_clip_chapters_to_part_and_youtube_description():
     assert len(part2) == 1
     assert part2[0]["title"] == "Arc Raiders"
     assert part2[0]["start_sec"] == 0.0
+
+
+def test_wait_until_processed_polls_until_processed(tmp_path: Path):
+    service = MagicMock()
+    responses = [
+        {"items": [{"id": "ytPart1", "status": {"uploadStatus": "uploaded"}}]},
+        {"items": [{"id": "ytPart1", "status": {"uploadStatus": "uploaded"}}]},
+        {"items": [{"id": "ytPart1", "status": {"uploadStatus": "processed"}}]},
+    ]
+    service.videos.return_value.list.return_value.execute.side_effect = responses
+    sleeps: list[float] = []
+
+    client = YouTubeClient(
+        token_path=tmp_path / "token.json",
+        client_secrets_path=tmp_path / "client_secrets.json",
+        service=service,
+        sleep_fn=sleeps.append,
+    )
+    status = client.wait_until_processed("ytPart1", timeout_sec=120.0, poll_interval_sec=10.0)
+    assert status == "processed"
+    assert len(sleeps) == 2
+    assert service.videos.return_value.list.call_count == 3

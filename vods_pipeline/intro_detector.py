@@ -99,18 +99,21 @@ def compute_frame_intro_mae(rgb: bytes, ref_data: dict[str, Any]) -> float:
     return best
 
 
-def sample_frame_intro_mae(
+def is_black_frame_rgb(rgb: bytes, *, max_mean_luma: float = 4.0) -> bool:
+    """Return True if a 160x90 RGB24 frame is a pure/near-black OBS screen."""
+    if not rgb:
+        return False
+    return (sum(rgb) / len(rgb)) <= float(max_mean_luma)
+
+
+def _grab_scaled_rgb(
     video_path: Path | str,
     timestamp_sec: float,
+    width: int,
+    height: int,
     *,
     ffmpeg_bin: str = "ffmpeg",
-    refs_path: Path = _DEFAULT_REFS_PATH,
-) -> float | None:
-    """Seek to timestamp_sec, extract a 160x90 RGB24 frame, and return best template MAE."""
-    ref_data = _load_reference_data(str(refs_path))
-    w = int(ref_data["width"])
-    h = int(ref_data["height"])
-
+) -> bytes | None:
     ffmpeg_exe = shutil.which(ffmpeg_bin) or ffmpeg_bin
     src = str(video_path)
     cmd = [
@@ -129,7 +132,7 @@ def sample_frame_intro_mae(
         "-frames:v",
         "1",
         "-vf",
-        f"scale={w}:{h}:flags=area",
+        f"scale={width}:{height}:flags=area",
         "-pix_fmt",
         "rgb24",
         "-f",
@@ -140,10 +143,45 @@ def sample_frame_intro_mae(
         res = subprocess.run(cmd, capture_output=True, check=False, timeout=15)
     except (OSError, subprocess.SubprocessError):
         return None
-    expected_bytes = w * h * 3
+    expected_bytes = width * height * 3
     if res.returncode != 0 or len(res.stdout) != expected_bytes:
         return None
-    return compute_frame_intro_mae(res.stdout, ref_data)
+    return res.stdout
+
+
+def sample_frame_is_black(
+    video_path: Path | str,
+    timestamp_sec: float,
+    *,
+    ffmpeg_bin: str = "ffmpeg",
+    refs_path: Path = _DEFAULT_REFS_PATH,
+    max_mean_luma: float = 4.0,
+) -> bool:
+    """Return True if the frame at timestamp_sec is a pure/near-black OBS screen."""
+    ref_data = _load_reference_data(str(refs_path))
+    w = int(ref_data["width"])
+    h = int(ref_data["height"])
+    rgb = _grab_scaled_rgb(video_path, timestamp_sec, w, h, ffmpeg_bin=ffmpeg_bin)
+    if rgb is None:
+        return False
+    return is_black_frame_rgb(rgb, max_mean_luma=max_mean_luma)
+
+
+def sample_frame_intro_mae(
+    video_path: Path | str,
+    timestamp_sec: float,
+    *,
+    ffmpeg_bin: str = "ffmpeg",
+    refs_path: Path = _DEFAULT_REFS_PATH,
+) -> float | None:
+    """Seek to timestamp_sec, extract a 160x90 RGB24 frame, and return best template MAE."""
+    ref_data = _load_reference_data(str(refs_path))
+    w = int(ref_data["width"])
+    h = int(ref_data["height"])
+    rgb = _grab_scaled_rgb(video_path, timestamp_sec, w, h, ffmpeg_bin=ffmpeg_bin)
+    if rgb is None:
+        return None
+    return compute_frame_intro_mae(rgb, ref_data)
 
 
 def detect_opening_intro_end(
@@ -156,12 +194,15 @@ def detect_opening_intro_end(
     threshold_mae: float = DEFAULT_THRESHOLD_MAE,
     coarse_step_sec: float = 15.0,
     max_intro_sec: float = 14400.0,
+    max_leading_black_sec: float = 900.0,
+    max_trailing_black_sec: float = 180.0,
 ) -> float:
     """Return the timestamp (seconds) where the opening 'STREAM STARTING' intro ends.
 
-    Returns 0.0 if the video does not begin with the intro screen or if the
-    entire video is just the intro screen. Never scans past the first contiguous
-    opening intro block, so mid-stream or outro scenes are never affected.
+    Returns 0.0 if the video does not begin with an intro screen (optionally
+    preceded by a pure-black OBS startup screen) or if the entire video is just
+    the intro screen. Never scans past the first contiguous opening intro block,
+    so mid-stream or outro scenes are never affected.
     """
     video_path = Path(video_path)
     if not video_path.is_file() or not refs_path.is_file():
@@ -186,7 +227,20 @@ def detect_opening_intro_end(
         )
         return mae is not None and mae <= threshold_mae
 
-    # 1. Verify the broadcast actually starts on the intro screen (allowing up to ~25s of OBS black-frame startup)
+    def _is_black(t_sec: float) -> bool:
+        return sample_frame_is_black(
+            video_path,
+            t_sec,
+            ffmpeg_bin=ffmpeg_bin,
+            refs_path=refs_path,
+        )
+
+    step = max(5.0, float(coarse_step_sec))
+    scan_limit = min(float(max_intro_sec), total_dur - 10.0)
+
+    # 1. Verify the broadcast starts on an intro screen (allowing up to ~25s of OBS
+    #    startup frames, or a longer contiguous pure-black OBS startup screen that
+    #    transitions straight into an intro screen).
     opening_probes = [t for t in (2.0, 10.0, 25.0) if t < total_dur - 10.0]
     first_intro_t: float | None = None
     for t in opening_probes:
@@ -194,15 +248,29 @@ def detect_opening_intro_end(
             first_intro_t = t
             break
 
+    if first_intro_t is None and any(_is_black(t) for t in opening_probes[:2]):
+        black_limit = min(scan_limit, float(max_leading_black_sec))
+        cursor = max(opening_probes) + step
+        while cursor <= black_limit:
+            if _is_intro(cursor):
+                first_intro_t = cursor
+                break
+            if _is_black(cursor):
+                cursor += step
+                continue
+            # First non-black frame after leading black screen: check slightly ahead too
+            confirm_t = min(scan_limit, cursor + 10.0)
+            if confirm_t > cursor + 1.0 and _is_intro(confirm_t):
+                first_intro_t = confirm_t
+            break
+
     if first_intro_t is None:
         logger.info("No opening 'STREAM STARTING' intro detected at start of %s", video_path.name)
         return 0.0
 
     # 2. Coarse forward scan strictly through the contiguous opening intro block
-    scan_limit = min(float(max_intro_sec), total_dur - 10.0)
     last_intro_t = first_intro_t
     first_live_t: float | None = None
-    step = max(5.0, float(coarse_step_sec))
     cursor = first_intro_t + step
 
     while cursor <= scan_limit:
@@ -211,7 +279,7 @@ def detect_opening_intro_end(
             cursor += step
             continue
 
-        # Debounce: confirm 10s later is also non-intro so a brief 1s OBS glitch doesn't cut early
+        # Debounce: confirm 5s later is also non-intro so a brief 1s OBS glitch doesn't cut early
         confirm_t = min(scan_limit, cursor + 5.0)
         if confirm_t > cursor + 1.0 and _is_intro(confirm_t):
             last_intro_t = confirm_t
@@ -238,6 +306,31 @@ def detect_opening_intro_end(
             lo = mid
         else:
             hi = mid
+
+    # 4. If the intro transitions into a short contiguous black OBS screen before
+    #    the live camera turns on, advance past those trailing black frames too.
+    if max_trailing_black_sec > 0.0 and (hi + 3.0) < scan_limit and _is_black(hi + 3.0):
+        t_limit = min(scan_limit, hi + float(max_trailing_black_sec))
+        b_lo = hi + 3.0
+        b_cursor = b_lo + step
+        b_hi: float | None = None
+        while b_cursor <= t_limit:
+            if _is_black(b_cursor):
+                b_lo = b_cursor
+                b_cursor += step
+                continue
+            b_hi = b_cursor
+            break
+        if b_hi is None and t_limit > b_lo + 1.0 and not _is_black(t_limit):
+            b_hi = t_limit
+        if b_hi is not None:
+            while (b_hi - b_lo) > 1.0:
+                mid = (b_lo + b_hi) / 2.0
+                if _is_black(mid):
+                    b_lo = mid
+                else:
+                    b_hi = mid
+            hi = b_hi
 
     intro_end = round(hi, 1)
     if intro_end < 5.0 or intro_end >= total_dur - 15.0:
